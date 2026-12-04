@@ -271,6 +271,8 @@ import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.Components.ProfileGalleryView;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.ProfileMusicView;
+import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
+import org.telegram.ui.ProfileV2.ProfileV2;
 import org.telegram.ui.Components.ProfileBalanceView;
 import org.telegram.ui.Wallet.ProfileWalletCardDialog;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -5627,8 +5629,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             avatarImage.setHasStories(needInsetForStories());
         }
         avatarContainer2.addView(storyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        giftsView = new ProfileGiftsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
+        if (ProfileV2.isEnabled(currentAccount)) {
+            // Profile v2: the gifts orbit the avatar, behind it in this view and in front of it in the front view.
+            giftsView = new ProfileGiftOrbitsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
+        } else {
+            giftsView = new ProfileGiftsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
+        }
         avatarContainer2.addView(giftsView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (giftsView.getFrontView() != null) {
+            avatarContainer2.addView(giftsView.getFrontView(), avatarContainer2.indexOfChild(avatarGooey) + 1, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            giftsView.setTouchHandOffTarget(listView);
+        }
         updateProfileData(true);
 
         writeButton = new RLottieImageView(context);

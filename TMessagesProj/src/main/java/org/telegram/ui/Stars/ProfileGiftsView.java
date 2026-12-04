@@ -41,13 +41,13 @@ import java.util.List;
 
 public class ProfileGiftsView extends View implements NotificationCenter.NotificationCenterDelegate {
 
-    private final int currentAccount;
-    private final long dialogId;
-    private final View avatarContainer;
-    private final ProfileActivity.AvatarImageView avatarImage;
-    private final Theme.ResourcesProvider resourcesProvider;
+    protected final int currentAccount;
+    protected final long dialogId;
+    protected final View avatarContainer;
+    protected final ProfileActivity.AvatarImageView avatarImage;
+    protected final Theme.ResourcesProvider resourcesProvider;
 
-    private boolean active = true;
+    protected boolean active = true;
     public void setActive(boolean f) {
         this.active = f;
     }
@@ -83,7 +83,7 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
         }
     }
 
-    private float actionBarProgress;
+    protected float actionBarProgress;
 
     public void setActionBarActionMode(float progress) {
 //        if (Theme.isCurrentThemeDark()) {
@@ -94,8 +94,8 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
     }
 
 
-    private float left, right, cy;
-    private float expandY, maxExpandY;
+    protected float left, right, cy;
+    protected float expandY, maxExpandY;
     private final AnimatedFloat rightAnimated = new AnimatedFloat(this, 0, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
 
     public void setBounds(float left, float right, float cy, boolean animated, int maxExpandY) {
@@ -167,6 +167,8 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
         public final long documentId;
         public final int color;
         public final String slug;
+        /** The collectible itself (null for one made from an emoji status): Profile v2 reads its pattern. */
+        public final TL_stars.TL_starGiftUnique unique;
         private StarsReactionsSheet.Particles particles;
 
         public int position = -1;
@@ -178,6 +180,7 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             final TL_stars.starGiftAttributeBackdrop backdrop = findAttribute(gift.attributes, TL_stars.starGiftAttributeBackdrop.class);
             color = backdrop.center_color | 0xFF000000;
             slug = gift.slug;
+            unique = gift;
             initParticles();
         }
 
@@ -187,6 +190,7 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             documentId = status.document_id;
             color = status.center_color | 0xFF000000;
             slug = status.slug;
+            unique = null;
             initParticles();
         }
 
@@ -504,6 +508,18 @@ public class ProfileGiftsView extends View implements NotificationCenter.Notific
             }
         }
         return pressedGift != null;
+    }
+
+    /**
+     * The view drawn in front of the avatar, for a gifts view that draws on both sides of it (Profile v2's orbits); the
+     * profile adds it right above the avatar. Null: this view draws everything behind the avatar.
+     */
+    public View getFrontView() {
+        return null;
+    }
+
+    /** The view the profile's scroll lives in: a drag in the gifts' area that turns out vertical is handed to it. */
+    public void setTouchHandOffTarget(View target) {
     }
 
     public void onGiftClick(Gift gift) {
