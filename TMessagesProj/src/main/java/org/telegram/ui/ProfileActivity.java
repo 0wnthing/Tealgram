@@ -273,6 +273,7 @@ import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.ProfileMusicView;
 import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
 import org.telegram.ui.ProfileV2.ProfileV2;
+import org.telegram.ui.ProfileV2.ProfileMusicDance;
 import org.telegram.ui.Components.ProfileBalanceView;
 import org.telegram.ui.Wallet.ProfileWalletCardDialog;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -427,6 +428,55 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ProfileGooeyView avatarGooey;
     private ProfileStoriesView storyView;
     public ProfileGiftsView giftsView;
+    private ProfileMusicDance musicDance;
+
+    private ProfileMusicDance.Host createMusicDanceHost() {
+        return new ProfileMusicDance.Host() {
+            @Override
+            public boolean isMusicHidden() {
+                return searchMode || (giftsView instanceof ProfileGiftOrbitsView && ((ProfileGiftOrbitsView) giftsView).isHiddenByPage());
+            }
+
+            @Override
+            public float musicExpand() {
+                return giftsView instanceof ProfileGiftOrbitsView ? ((ProfileGiftOrbitsView) giftsView).getExpand() : 0f;
+            }
+
+            @Override
+            public float musicSuction() {
+                return giftsView instanceof ProfileGiftOrbitsView ? ((ProfileGiftOrbitsView) giftsView).getSuction() : 0f;
+            }
+
+            @Override
+            public boolean isColorful() {
+                return topView != null && topView.hasColorById;
+            }
+
+            @Override
+            public int backdropCenterColor() {
+                return topView != null ? topView.color2 : 0xFFFFFFFF;
+            }
+
+            @Override
+            public boolean avatarOnBackdrop(float[] out) {
+                if (avatarContainer == null || avatarContainer2 == null || topView == null) {
+                    return false;
+                }
+                final float w = avatarContainer.getWidth() * avatarContainer.getScaleX();
+                final float h = avatarContainer.getHeight() * avatarContainer.getScaleY();
+                out[0] = avatarContainer2.getX() + avatarContainer.getX() + w / 2f - topView.getX();
+                out[1] = avatarContainer2.getY() + avatarContainer.getY() + h / 2f - topView.getY();
+                out[2] = Math.min(w, h) / 2f;
+                return true;
+            }
+
+            @Override
+            public void orbitsOffsetOnBackdrop(float[] out) {
+                out[0] = avatarContainer2.getX() + giftsView.getX() - topView.getX();
+                out[1] = avatarContainer2.getY() + giftsView.getY() - topView.getY();
+            }
+        };
+    }
 
     private View scrimView = null;
     private Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG) {
@@ -1415,6 +1465,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         canvas.restore();
                     }
                 }
+                if (musicDance != null && !capturing) {
+                    // Profile v2: the night club's light, over the backdrop and under the gifts and the photo
+                    canvas.save();
+                    canvas.clipRect(0, 0, getMeasuredWidth(), y1);
+                    musicDance.drawClubLight(canvas, getMeasuredWidth(), y1);
+                    canvas.restore();
+                }
                 if (previousTransitionFragment != null) {
                     ActionBar actionBar = previousTransitionFragment.getActionBar();
                     ActionBarMenu menu = actionBar.menu;
@@ -2315,6 +2372,49 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return true;
     }
 
+    /** This peer's saved music is the player's list and holds the playing track. */
+    private boolean isThisPeerMusicCurrent() {
+        final MediaController controller = MediaController.getInstance();
+        final MessagesController.SavedMusicList list = controller.currentSavedMusicList;
+        return list != null && list.currentAccount == currentAccount && list.dialogId == getDialogId()
+            && controller.getPlayingMessageObject() != null && controller.isPlayingMessage(controller.getPlayingMessageObject());
+    }
+
+    /** Plays this peer's saved music unless it already plays, and opens the player with the playlist. */
+    private void openSavedMusic(boolean showPlayer) {
+        if (savedMusicList == null) {
+            if (
+                MediaController.getInstance().currentSavedMusicList != null &&
+                MediaController.getInstance().currentSavedMusicList.currentAccount == currentAccount &&
+                MediaController.getInstance().currentSavedMusicList.dialogId == getDialogId()) {
+                savedMusicList = MediaController.getInstance().currentSavedMusicList;
+            } else {
+                savedMusicList = new MessagesController.SavedMusicList(currentAccount, getDialogId());
+                if (userInfo != null && userInfo.saved_music != null) {
+                    savedMusicList.setup(userInfo.saved_music);
+                }
+            }
+        }
+        if (!savedMusicList.list.isEmpty()) {
+            boolean sameList = false;
+            if (
+                MediaController.getInstance().currentSavedMusicList != savedMusicList ||
+                !MediaController.getInstance().isPlayingMessage(savedMusicList.list.get(0))
+            ) {
+                MediaController.getInstance().cleanup();
+            } else {
+                sameList = true;
+            }
+            MediaController.getInstance().currentSavedMusicList = savedMusicList;
+            MediaController.getInstance().getPlaylist().clear();
+            MediaController.getInstance().getPlaylist().addAll(savedMusicList.list);
+            if (!sameList) MediaController.getInstance().playMessage(savedMusicList.list.get(0));
+            if (showPlayer) {
+                showDialog(new AudioPlayerAlert(getContext(), getResourceProvider()));
+            }
+        }
+    }
+
     private void setActionsMode() {
         if (actionsView == null) return;
 
@@ -2369,6 +2469,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        if (musicDance != null) {
+            musicDance.detach();
+            musicDance = null;
+        }
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onDestroy();
         }
@@ -3843,36 +3947,24 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 musicView.setMusicDocument(userInfo.saved_music);
             }
             musicView.setOnClickListener(v -> {
-                if (savedMusicList == null) {
-                    if (
-                        MediaController.getInstance().currentSavedMusicList != null &&
-                        MediaController.getInstance().currentSavedMusicList.currentAccount == currentAccount &&
-                        MediaController.getInstance().currentSavedMusicList.dialogId == getDialogId()) {
-                        savedMusicList = MediaController.getInstance().currentSavedMusicList;
+                if (ProfileV2.isEnabled(currentAccount) && isThisPeerMusicCurrent()) {
+                    // Profile v2: a tap on the island plays or pauses this peer's music, as on iOS; a long press opens the playlist
+                    if (MediaController.getInstance().isMessagePaused()) {
+                        MediaController.getInstance().playMessage(MediaController.getInstance().getPlayingMessageObject());
                     } else {
-                        savedMusicList = new MessagesController.SavedMusicList(currentAccount, getDialogId());
-                        if (userInfo != null && userInfo.saved_music != null) {
-                            savedMusicList.setup(userInfo.saved_music);
-                        }
+                        MediaController.getInstance().pauseMessage(MediaController.getInstance().getPlayingMessageObject());
                     }
+                    return;
                 }
-                if (!savedMusicList.list.isEmpty()) {
-                    boolean sameList = false;
-                    if (
-                        MediaController.getInstance().currentSavedMusicList != savedMusicList ||
-                        !MediaController.getInstance().isPlayingMessage(savedMusicList.list.get(0))
-                    ) {
-                        MediaController.getInstance().cleanup();
-                    } else {
-                        sameList = true;
-                    }
-                    MediaController.getInstance().currentSavedMusicList = savedMusicList;
-                    MediaController.getInstance().getPlaylist().clear();
-                    MediaController.getInstance().getPlaylist().addAll(savedMusicList.list);
-                    if (!sameList) MediaController.getInstance().playMessage(savedMusicList.list.get(0));
-                    showDialog(new AudioPlayerAlert(getContext(), getResourceProvider()));
-                }
+                openSavedMusic(!ProfileV2.isEnabled(currentAccount));
             });
+            if (ProfileV2.isEnabled(currentAccount)) {
+                musicView.setOnLongClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    openSavedMusic(true);
+                    return true;
+                });
+            }
 
             actionsView = new ProfileActionsView(context, dp(74));
             setActionsMode();
@@ -5639,6 +5731,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (giftsView.getFrontView() != null) {
             avatarContainer2.addView(giftsView.getFrontView(), avatarContainer2.indexOfChild(avatarGooey) + 1, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             giftsView.setTouchHandOffTarget(listView);
+        }
+        if (musicDance != null) {
+            musicDance.detach();
+            musicDance = null;
+        }
+        if (giftsView instanceof ProfileGiftOrbitsView) {
+            // Profile v2: this peer's playing music makes the avatar and the gifts dance, and the night club on a coloured profile.
+            musicDance = new ProfileMusicDance(currentAccount, getDialogId(), AndroidUtilities.density * 0.8f, createMusicDanceHost(), topView, avatarImage, (ProfileGiftOrbitsView) giftsView);
+            musicDance.attach();
         }
         updateProfileData(true);
 
@@ -9842,6 +9943,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (musicDance != null) {
+            musicDance.setActive(true);
+        }
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
         }
@@ -9891,6 +9995,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onPause() {
         super.onPause();
+        if (musicDance != null) {
+            musicDance.setActive(false);
+        }
         if (undoView != null) {
             undoView.hide(true, 0);
         }

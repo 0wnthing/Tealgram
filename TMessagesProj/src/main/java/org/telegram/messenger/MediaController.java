@@ -3950,6 +3950,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     public void onRenderedFirstFrame() {
                     }
                 });
+                audioPlayer.setProfileMusicTap(messageObject.isMusic() && org.telegram.ui.ProfileV2.ProfileV2.isEnabled(messageObject.currentAccount));
                 audioPlayer.setAudioVisualizerDelegate(new VideoPlayer.AudioVisualizerDelegate() {
                     @Override
                     public void onVisualizerUpdate(boolean playing, boolean animate, float[] values) {

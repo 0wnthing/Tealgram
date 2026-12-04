@@ -59,10 +59,43 @@ Differences from iOS, by necessity:
 - The drops are drawn at their size on screen each frame, so there is no fixed Metal surface scaled as a layer
   (`profileGiftDropSurface`).
 
+## Stage 2: the music and the night club
+
+While this peer's saved music plays, the profile dances to it: the drops pulse on the beat and the formation speeds up
+with the energy, the avatar beats, and on a coloured profile the header goes into a night club (it dims, each drop
+throws a pool of its colour, the beat flashes behind the avatar, the drops glow neon).
+
+| iOS | Android |
+| --- | --- |
+| `AudioFeatureExtraction/AudioFeatureExtractor.swift` | `ProfileAudioFeatureExtractor` (its own radix-2 FFT in place of vDSP) |
+| `MediaPlayer/MediaPlayerAudioFeatureTap.swift` | `ProfileMusicTap`, `ProfileMusicTapSink` |
+| `ProfileMusicAnalysis/ProfileMusicAnalysis.swift` | `ProfileMusicPulse`, `ProfileBeatMath`, `ProfileMusicAnalysis`, `ProfileMusicLiveAnalysis` |
+| `ProfileScreen/ProfileMusicPulseSource.swift` | `ProfileMusicPulseSource` |
+| `ProfileModel/ProfileMusicClub.swift` | `ProfileMusicClub` |
+| `PageCore/ProfilePageCore+Music.swift` (the ticker, the club channel, the dance) | `ProfileMusicDance` |
+| `MetalResources/ProfileClubLight.metal`, `ProfileClubLightView.swift` | `ProfileClubLight` (AGSL) |
+
+As on iOS there is no second decode of the track: the music player's audio sink (`VideoPlayer`'s, for
+`MediaController`'s music player only) hands the decoded PCM to the tap while a profile listens, and the analysis runs on
+the tap's thread. The frames are stamped with the buffers' presentation times and the playout position comes from the
+same sink, so the beat lines up with what is heard. The tests are ports of iOS's (`ProfileMusicAnalysisTests`), plus an
+FFT check and a run at Android's shorter decode lead.
+
+The music island (`ProfileMusicView`) follows iOS's d6a9f806: a tap plays or pauses this peer's music once it is the
+player's list, and a long press opens the playlist.
+
+Differences from iOS:
+
+- **The decode lead** is measured (the newest frame's time less the playout's) instead of iOS's fixed 2 s: Android's
+  sink decodes a few hundred milliseconds ahead.
+- **The long press** opens today's player sheet, which shows the playlist under the playing track. It needs a track, so
+  when none of this peer's music plays the first track starts (iOS opens the list without playback).
+- **The club's light** is drawn in the header's backdrop (`TopView`), clipped to it: Android's cards are not over a
+  screen-wide backdrop, so they are not re-tinted. Below Android 13 the light is drawn with radial gradients.
+- **The cards and tab islands** are not re-sampled darker in the club (iOS's `profileClubDimmed`): today's Android cards
+  sit on the list, not on the backdrop.
+
 ## Later stages
 
-- **The music**: the pulse from this peer's playing track (iOS's live beat analysis, `ProfileMusicAnalysis`,
-  `ProfileMusicPulseSource`) into `ProfileGiftOrbitsView.pulseProvider`; the music island and its long-press playlist; the
-  night club (`ProfileMusicClub`: the groove, the night's dim and neon, `ProfileGiftOrbitsView.night`).
 - **The lens**: the backdrop refracted through each drop (`profileGiftLensMapFragment`).
 - **The glints** on the action buttons, TalkBack's gift buttons.

@@ -96,6 +96,9 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
     private final ArrayList<Drop> frontOrder = new ArrayList<>();
     private final float[] lightData = new float[ProfileGiftDropShaders.MAX_LIGHTS * 8];
     private int lightCount;
+    /** Each shown drop's light for the night club, in this view's pixels: {@link ProfileClubLight#STRIDE} numbers a drop. */
+    private final float[] clubLights = new float[ProfileClubLight.MAX_DROPS * ProfileClubLight.STRIDE];
+    private int clubLightCount;
 
     public ProfileGiftOrbitsView(Context context, int currentAccount, long dialogId, @NonNull View avatarContainer, ProfileActivity.AvatarImageView avatarImage, Theme.ResourcesProvider resourcesProvider) {
         super(context, currentAccount, dialogId, avatarContainer, avatarImage, resourcesProvider);
@@ -115,6 +118,38 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         if (orbit.getCruise() != (reduce ? 0.0 : ProfileOrbit.CRUISE)) {
             orbit.setCruise(reduce ? 0.0 : ProfileOrbit.CRUISE);
         }
+    }
+
+    /**
+     * The drops' lights for the night club, in this view's pixels; their count. Hidden or gone drops have none.
+     */
+    public int getClubLights(float[] out) {
+        if (inputs.gates.isGone || getVisibility() != VISIBLE || getAlpha() <= 0f) {
+            return 0;
+        }
+        final int n = Math.min(clubLightCount, out.length / ProfileClubLight.STRIDE);
+        System.arraycopy(clubLights, 0, out, 0, n * ProfileClubLight.STRIDE);
+        return n;
+    }
+
+    /** The page's scroll as the drops' suction into the avatar, 0…1. */
+    public float getSuction() {
+        return 1f - Math.max(0f, Math.min(1f, collapseRaw));
+    }
+
+    /** The photo's expansion, 0…1. */
+    public float getExpand() {
+        return expandProgress;
+    }
+
+    /** The drops are hidden by the page (the action bar's selection, another mode): so is the club. */
+    public boolean isHiddenByPage() {
+        return !active || actionBarProgress > 0.5f;
+    }
+
+    /** The music started or is settling: the orbits take frames for it. */
+    public void wakeForMusic() {
+        invalidate();
     }
 
     private ProfileOrbitPulse pulse() {
@@ -333,6 +368,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         backOrder.clear();
         frontOrder.clear();
         lightCount = 0;
+        clubLightCount = 0;
         final HashSet<String> valid = new HashSet<>();
         for (int i = 0; i < moments.size(); i++) {
             final ProfileOrbit.Moment m = moments.get(i);
@@ -382,6 +418,17 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 frontOrder.add(drop);
             } else {
                 backOrder.add(drop);
+            }
+            if (clubLightCount < ProfileClubLight.MAX_DROPS && alpha > 0.01) {
+                final int o = clubLightCount * ProfileClubLight.STRIDE;
+                clubLights[o] = (float) (drop.x * u);
+                clubLights[o + 1] = (float) (drop.y * u);
+                clubLights[o + 2] = (float) (radius * alpha * u);
+                clubLights[o + 3] = drop.r;
+                clubLights[o + 4] = drop.g;
+                clubLights[o + 5] = drop.b;
+                clubLights[o + 6] = (float) m.glow;
+                clubLightCount++;
             }
             if (lightCount < ProfileGiftDropShaders.MAX_LIGHTS) {
                 final int o = lightCount * 8;
