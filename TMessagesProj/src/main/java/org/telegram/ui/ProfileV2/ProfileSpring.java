@@ -7,20 +7,26 @@ package org.telegram.ui.ProfileV2;
  */
 public final class ProfileSpring {
 
-    public final double dampingRatio;
-    public final double response;
+    public double dampingRatio;
+    public double response;
 
     /** The spring's state after {@link #advance}: written in place, so a frame allocates nothing. */
     public double value;
     public double velocity;
 
     public ProfileSpring(double duration, double bounce) {
+        set(duration, bounce);
+    }
+
+    /** Re-tunes this spring (one instance can serve many springs a frame: read its result before the next use). */
+    public ProfileSpring set(double duration, double bounce) {
         this.response = duration;
         if (bounce >= 0.0) {
             this.dampingRatio = bounce == 0.0 ? 1.0 : 1.0 - bounce;
         } else {
             this.dampingRatio = 1.0 / (1.0 + bounce);
         }
+        return this;
     }
 
     /** The state {@code time} seconds later moving toward {@code target}, into {@link #value} and {@link #velocity}. */

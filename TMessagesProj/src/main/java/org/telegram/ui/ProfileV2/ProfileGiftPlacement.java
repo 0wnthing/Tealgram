@@ -92,8 +92,11 @@ public final class ProfileGiftPlacement {
     /** The scatter's reach at 1: past the screen's edges. */
     private static final double SCATTER_REACH = 300.0;
 
+    /** One spring for every flight (the UI thread's): each result is read before the next advance, so a frame allocates none. */
+    private static final ProfileSpring SPRING = new ProfileSpring(1.0, 0.0);
+
     private static ProfileSpring advance(double value, double velocity, double target, double duration, double bounce, boolean reduceMotion, double dt) {
-        return new ProfileSpring(duration, reduceMotion ? 0.0 : bounce).advance(value, velocity, target, dt);
+        return SPRING.set(duration, reduceMotion ? 0.0 : bounce).advance(value, velocity, target, dt);
     }
 
     /**

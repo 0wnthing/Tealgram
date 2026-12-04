@@ -70,6 +70,7 @@ public final class ProfileClubLight {
     private boolean shaderFailed;
     private final Paint paint = new Paint();
     private final Paint fallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final android.graphics.PorterDuffXfermode ADD = new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD);
     private final float[] dropUniforms = new float[MAX_DROPS * 8];
 
     private final float[] drops = new float[MAX_DROPS * STRIDE];
@@ -112,7 +113,8 @@ public final class ProfileClubLight {
         if (!isVisible() || width <= 0 || height <= 0) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33 && !shaderFailed) {
+        // A software canvas (a snapshot) cannot draw a RuntimeShader: the gradients draw the same light there.
+        if (Build.VERSION.SDK_INT >= 33 && !shaderFailed && canvas.isHardwareAccelerated()) {
             try {
                 drawShader(canvas, width, height);
                 return;
@@ -161,7 +163,7 @@ public final class ProfileClubLight {
         fallbackPaint.setXfermode(null);
         fallbackPaint.setColor(Color.argb(Math.round(255 * Math.max(0f, Math.min(1f, dim))), 0, 0, 0));
         canvas.drawRect(0, 0, width, height, fallbackPaint);
-        fallbackPaint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD));
+        fallbackPaint.setXfermode(ADD);
         float mr = 0f, mg = 0f, mb = 0f;
         int total = 0;
         for (int i = 0; i < count; i++) {

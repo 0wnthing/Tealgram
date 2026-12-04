@@ -38,14 +38,18 @@ public final class ProfileGiftGlints implements ProfileActionsView.GlassOverlay 
 
     @Override
     public void drawOver(View view, Canvas canvas, RectF rect, float radius, float alpha) {
-        if (Build.VERSION.SDK_INT < 33 || failed || alpha <= 0.01f || rect.isEmpty()) {
+        // A software canvas (a snapshot) cannot draw a RuntimeShader: no glints there, and none lost for the screen.
+        if (Build.VERSION.SDK_INT < 33 || failed || alpha <= 0.01f || rect.isEmpty() || !canvas.isHardwareAccelerated()) {
             return;
         }
+        final int saveCount = canvas.save();
         try {
             draw33(view, canvas, rect, radius, alpha);
         } catch (Throwable e) {
             FileLog.e(e);
             failed = true;
+        } finally {
+            canvas.restoreToCount(saveCount);
         }
     }
 
@@ -108,9 +112,7 @@ public final class ProfileGiftGlints implements ProfileActionsView.GlassOverlay 
         shader.setFloatUniform("uDrops", uniforms);
         shader.setFloatUniform("uCount", n);
         paint.setAlpha((int) (255 * Math.min(1f, fade)));
-        canvas.save();
         canvas.translate(box.left, box.top);
         canvas.drawRect(0, 0, box.width(), box.height(), paint);
-        canvas.restore();
     }
 }

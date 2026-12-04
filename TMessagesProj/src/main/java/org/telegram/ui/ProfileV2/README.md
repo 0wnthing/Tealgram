@@ -50,7 +50,11 @@ What a drop does, as on iOS:
 Differences from iOS, by necessity:
 
 - **The shaders need Android 13** (AGSL). Below it a drop is a tinted glass ball with its rim and highlight and its
-  sticker, without the liquid and the stars. A shader that fails to build falls back the same way.
+  sticker, without the liquid and the stars. The ball is never drawn on Android 13 and up: a software canvas (a
+  snapshot, such as the blur behind a sheet, where the framework refuses a `RuntimeShader`) gets the sticker alone for
+  that one drawing, and a shader that failed to build would leave the sticker alone too. The rim light, the glints and
+  the lens skip software canvases; the club's light draws its gradients there. None of them is switched off for the
+  screen by a snapshot.
 - **No baked motion.** iOS bakes the drops' motion into render-server keyframes during the open and the page's flights
   (`ProfileGiftOrbitBake`, `docs/superpowers/specs/2026-11-18-profile-gifts-baked-motion-design.md`), because its live
   orbit runs on the main thread while Core Animation plays the page. Android draws the page and the drops in the same
