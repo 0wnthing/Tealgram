@@ -274,6 +274,7 @@ import org.telegram.ui.Components.ProfileMusicView;
 import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
 import org.telegram.ui.ProfileV2.ProfileV2;
 import org.telegram.ui.ProfileV2.ProfileMusicDance;
+import org.telegram.ui.ProfileV2.ProfileGiftGlints;
 import org.telegram.ui.Components.ProfileBalanceView;
 import org.telegram.ui.Wallet.ProfileWalletCardDialog;
 import org.telegram.ui.Components.RLottieDrawable;
@@ -464,8 +465,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 final float w = avatarContainer.getWidth() * avatarContainer.getScaleX();
                 final float h = avatarContainer.getHeight() * avatarContainer.getScaleY();
-                out[0] = avatarContainer2.getX() + avatarContainer.getX() + w / 2f - topView.getX();
-                out[1] = avatarContainer2.getY() + avatarContainer.getY() + h / 2f - topView.getY();
+                final float gooeyX = avatarGooey != null ? avatarGooey.getX() : 0f;
+                final float gooeyY = avatarGooey != null ? avatarGooey.getY() : 0f;
+                out[0] = avatarContainer2.getX() + gooeyX + avatarContainer.getX() + w / 2f - topView.getX();
+                out[1] = avatarContainer2.getY() + gooeyY + avatarContainer.getY() + h / 2f - topView.getY();
                 out[2] = Math.min(w, h) / 2f;
                 return true;
             }
@@ -1429,7 +1432,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         protected void onDraw(Canvas canvas) {
-            if (!capturing) {
+            if (!capturing && !lensCapturing) {
                 // the capture records this view's drawing, not its node
                 glassEngine.invalidate();
             }
@@ -1512,6 +1515,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             capturing = true;
             draw(canvas);
             capturing = false;
+        }
+
+        /** Profile v2: drawn into the gifts' lens, with the pattern and the club's light, as the screen shows it. */
+        private boolean lensCapturing;
+
+        private void drawForLens(Canvas canvas) {
+            lensCapturing = true;
+            draw(canvas);
+            lensCapturing = false;
         }
     }
 
@@ -4780,7 +4792,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? getString(SharedConfig.useSystemBoldFont ? R.string.DebugMenuDontUseSystemBoldFont : R.string.DebugMenuUseSystemBoldFont) : null,
                                 "Reload app config",
                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
-                            "Make Memory Dump"
+                            "Make Memory Dump",
+                            ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2"
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5070,6 +5083,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 SharedConfig.toggleForceForumTabs();
                             } else if (which == 37) {
                                 FileLog.getInstance().dumpMemory(true);
+                            } else if (which == 38) {
+                                // Profile v2's local switch: profiles opened from now on use the new or today's screen
+                                ProfileV2.setLocallyDisabled(!ProfileV2.isLocallyDisabled());
+                                BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, ProfileV2.isLocallyDisabled() ? "Profile v2 is off: reopen a profile" : "Profile v2 is on: reopen a profile").show();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
@@ -5738,6 +5755,38 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         if (giftsView instanceof ProfileGiftOrbitsView) {
             // Profile v2: this peer's playing music makes the avatar and the gifts dance, and the night club on a coloured profile.
+            // Profile v2: the drops light the glass buttons' edges near them
+            if (actionsView != null) {
+                actionsView.setGlassOverlay(new ProfileGiftGlints((ProfileGiftOrbitsView) giftsView));
+                ((ProfileGiftOrbitsView) giftsView).addGlintView(actionsView);
+            }
+            // Profile v2: each drop refracts the header's backdrop, and the drops in front of the avatar the avatar too
+            ((ProfileGiftOrbitsView) giftsView).setLensBackdrop(new ProfileGiftOrbitsView.LensBackdrop() {
+                @Override
+                public void drawBackdrop(Canvas canvas) {
+                    if (topView == null || giftsView == null) {
+                        return;
+                    }
+                    canvas.save();
+                    canvas.translate(topView.getX() - avatarContainer2.getX() - giftsView.getX(), topView.getY() - avatarContainer2.getY() - giftsView.getY());
+                    topView.drawForLens(canvas);
+                    canvas.restore();
+                }
+
+                @Override
+                public void drawAvatar(Canvas canvas) {
+                    if (avatarGooey == null || giftsView == null || avatarGooey.getVisibility() != View.VISIBLE || avatarGooey.getAlpha() <= 0f) {
+                        return;
+                    }
+                    canvas.save();
+                    canvas.translate(avatarGooey.getX() - giftsView.getX(), avatarGooey.getY() - giftsView.getY());
+                    if (avatarGooey.getAlpha() < 1f) {
+                        canvas.saveLayerAlpha(0, 0, avatarGooey.getWidth(), avatarGooey.getHeight(), (int) (0xFF * avatarGooey.getAlpha()));
+                    }
+                    avatarGooey.draw(canvas);
+                    canvas.restore();
+                }
+            });
             musicDance = new ProfileMusicDance(currentAccount, getDialogId(), AndroidUtilities.density * 0.8f, createMusicDanceHost(), topView, avatarImage, (ProfileGiftOrbitsView) giftsView);
             musicDance.attach();
         }

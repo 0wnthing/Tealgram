@@ -95,7 +95,29 @@ Differences from iOS:
 - **The cards and tab islands** are not re-sampled darker in the club (iOS's `profileClubDimmed`): today's Android cards
   sit on the list, not on the backdrop.
 
-## Later stages
+## Stage 3: the lens
 
-- **The lens**: the backdrop refracted through each drop (`profileGiftLensMapFragment`).
-- **The glints** on the action buttons, TalkBack's gift buttons.
+Each drop refracts what is behind it (iOS's slice 8d, `ProfileGiftLensLayers`, `profileGiftLensMapFragment` and
+`profileGiftLensMaskFragment`): the middle magnifies about 3.3 times, towards the rim the backdrop is pulled in from
+further out and squeezed into a ring, and the liquid sways it a little. The curve and its strength are iOS's
+(`ProfileGiftDropShaders.lensProfile`, `LENS_STRENGTH` 3.5).
+
+iOS renders a displacement map and lets Core Animation's backdrop filter move the capture by it. Android has no backdrop
+filter, so each drop has a `RenderNode` that holds a capture of what is behind it, and the lens shader (`LENS`) is that
+node's `RenderEffect`: it samples the capture at the shifted point and masks it by the drop's shape. The capture is
+recorded once a frame: the header's backdrop (`TopView`, with its pattern and the club's light) for the drops behind
+the avatar, and the backdrop with the avatar over it for the drops in front. Android 13 and up; without AGSL the drops
+are drawn as before.
+
+Differences: iOS's capture also holds the other drops behind a drop and is blurred by half a point; Android's holds the
+backdrop and the avatar only, unblurred. Android has no Reduce Transparency setting to turn the lens off.
+
+## Stage 4: the glints, TalkBack, the switch
+
+- **The glints** (iOS's `layoutLights` and `Glints.swift`): a drop within 130 pt of an action button lights the
+  button's edge on its side in its colour (`ProfileGiftGlints`, the light shader's button branch as `GLINT`), drawn over
+  each button's glass by `ProfileActionsView`.
+- **TalkBack** (iOS's `accessibilityElements`): each shown drop is a button named by its gift and number, top to bottom
+  and left to right, that opens the gift; none while the drops take no touches.
+- **The debug menu** (long press on the version in Settings) has "Disable Profile v2" / "Enable Profile v2", the local
+  switch (`ProfileV2.setLocallyDisabled`); profiles opened after it use the chosen screen.

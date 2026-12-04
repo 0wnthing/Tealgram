@@ -10,9 +10,14 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RecordingCanvas;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
@@ -21,11 +26,16 @@ import android.view.ViewConfiguration;
 import android.view.animation.AnimationUtils;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.customview.widget.ExploreByTouchHelper;
 import androidx.annotation.RequiresApi;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.LocaleController;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.Theme;
@@ -35,6 +45,7 @@ import org.telegram.ui.Stars.ProfileGiftsView;
 import org.telegram.ui.Stars.StarsController;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -92,6 +103,68 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         ProfileOrbitPulse pulse();
     }
 
+    /** What is behind the drops, for their lens: drawn in this view's coordinates. */
+    public interface LensBackdrop {
+        /** The header's backdrop (its colour, pattern and club light). */
+        void drawBackdrop(Canvas canvas);
+
+        /** The avatar as the page shows it (behind the drops in front of it). */
+        void drawAvatar(Canvas canvas);
+    }
+
+    private LensBackdrop lensBackdrop;
+    private boolean lensFailed;
+    private Object lensBackNode, lensFrontNode;
+    private long lensSourcesFrameMs = -1;
+    private boolean lensFrontRecorded;
+
+    /** The drops refract what is behind them (Android 13+): without it, they are drawn over it as they are. */
+    public void setLensBackdrop(LensBackdrop backdrop) {
+        lensBackdrop = backdrop;
+        invalidate();
+    }
+
+    private boolean lensEnabled(Canvas canvas) {
+        return Build.VERSION.SDK_INT >= 33 && lensBackdrop != null && !lensFailed && canvas.isHardwareAccelerated();
+    }
+
+    /** The capture the drops sample: the backdrop, and for the drops in front of the avatar the avatar over it; once a frame. */
+    @RequiresApi(33)
+    private RenderNode lensSource(boolean front) {
+        if (lensBackNode == null) {
+            lensBackNode = new RenderNode("profileGiftLensBack");
+            lensFrontNode = new RenderNode("profileGiftLensFront");
+        }
+        final RenderNode back = (RenderNode) lensBackNode;
+        final RenderNode frontNode = (RenderNode) lensFrontNode;
+        if (lensSourcesFrameMs != lastFrameMs) {
+            lensSourcesFrameMs = lastFrameMs;
+            lensFrontRecorded = false;
+            back.setPosition(0, 0, getWidth(), getHeight());
+            final RecordingCanvas c = back.beginRecording();
+            try {
+                lensBackdrop.drawBackdrop(c);
+            } finally {
+                back.endRecording();
+            }
+        }
+        if (!front) {
+            return back;
+        }
+        if (!lensFrontRecorded) {
+            lensFrontRecorded = true;
+            frontNode.setPosition(0, 0, getWidth(), getHeight());
+            final RecordingCanvas c = frontNode.beginRecording();
+            try {
+                c.drawRenderNode(back);
+                lensBackdrop.drawAvatar(c);
+            } finally {
+                frontNode.endRecording();
+            }
+        }
+        return frontNode;
+    }
+
     private final ArrayList<Drop> backOrder = new ArrayList<>();
     private final ArrayList<Drop> frontOrder = new ArrayList<>();
     private final float[] lightData = new float[ProfileGiftDropShaders.MAX_LIGHTS * 8];
@@ -99,6 +172,10 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
     /** Each shown drop's light for the night club, in this view's pixels: {@link ProfileClubLight#STRIDE} numbers a drop. */
     private final float[] clubLights = new float[ProfileClubLight.MAX_DROPS * ProfileClubLight.STRIDE];
     private int clubLightCount;
+    /** Each shown drop's light on the glass buttons, in this view's pixels: x, y, radius, r, g, b, strength. */
+    private final float[] glintLights = new float[ProfileGiftDropShaders.MAX_LIGHTS * 7];
+    private int glintLightCount;
+    private final ArrayList<View> glintViews = new ArrayList<>();
 
     public ProfileGiftOrbitsView(Context context, int currentAccount, long dialogId, @NonNull View avatarContainer, ProfileActivity.AvatarImageView avatarImage, Theme.ResourcesProvider resourcesProvider) {
         super(context, currentAccount, dialogId, avatarContainer, avatarImage, resourcesProvider);
@@ -130,6 +207,36 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         final int n = Math.min(clubLightCount, out.length / ProfileClubLight.STRIDE);
         System.arraycopy(clubLights, 0, out, 0, n * ProfileClubLight.STRIDE);
         return n;
+    }
+
+    /** A view with glass buttons that draws the drops' glints ({@link ProfileGiftGlints}): redrawn as the drops move. */
+    public void addGlintView(View view) {
+        if (!glintViews.contains(view)) {
+            glintViews.add(view);
+        }
+    }
+
+    /**
+     * The drops' light on the glass buttons, in this view's pixels: seven numbers a drop (x, y, radius, r, g, b,
+     * strength); their count. None while the drops are hidden or gone.
+     */
+    public int getGlintLights(float[] out) {
+        if (inputs.gates.isGone || getVisibility() != VISIBLE || getAlpha() <= 0f || shownFade <= 0.01) {
+            return 0;
+        }
+        final int n = Math.min(glintLightCount, out.length / 7);
+        System.arraycopy(glintLights, 0, out, 0, n * 7);
+        return n;
+    }
+
+    /** The drops' fade for edit mode, search and selection: the glints fade with it. */
+    public float getShownFade() {
+        return (float) shownFade;
+    }
+
+    /** One orbit point in pixels. */
+    public float getPixelsPerPoint() {
+        return u;
     }
 
     /** The page's scroll as the drops' suction into the avatar, 0…1. */
@@ -369,6 +476,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         frontOrder.clear();
         lightCount = 0;
         clubLightCount = 0;
+        final int glintsBefore = glintLightCount;
+        glintLightCount = 0;
         final HashSet<String> valid = new HashSet<>();
         for (int i = 0; i < moments.size(); i++) {
             final ProfileOrbit.Moment m = moments.get(i);
@@ -430,6 +539,17 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 clubLights[o + 6] = (float) m.glow;
                 clubLightCount++;
             }
+            if (glintLightCount < ProfileGiftDropShaders.MAX_LIGHTS && alpha > 0.01) {
+                final int o = glintLightCount * 7;
+                glintLights[o] = (float) (drop.x * u);
+                glintLights[o + 1] = (float) (drop.y * u);
+                glintLights[o + 2] = (float) (radius * u);
+                glintLights[o + 3] = drop.r;
+                glintLights[o + 4] = drop.g;
+                glintLights[o + 5] = drop.b;
+                glintLights[o + 6] = (float) (alpha * (m.z > 0.0 ? 1.0 : 0.55) * (0.5 + 0.6 * m.glow));
+                glintLightCount++;
+            }
             if (lightCount < ProfileGiftDropShaders.MAX_LIGHTS) {
                 final int o = lightCount * 8;
                 lightData[o] = (float) (drop.x - avatarCX / u);
@@ -441,6 +561,12 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 lightData[o + 6] = drop.b;
                 lightData[o + 7] = 0f;
                 lightCount++;
+            }
+        }
+        // The glass buttons follow the drops' light while it moves, and once more as it goes.
+        if (glintLightCount > 0 || glintsBefore > 0) {
+            for (int i = 0; i < glintViews.size(); i++) {
+                glintViews.get(i).invalidate();
             }
         }
         if (drops.size() > valid.size()) {
@@ -469,7 +595,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         canvas.save();
         canvas.clipRect(0, 0, getWidth(), expandY);
         for (int i = 0; i < backOrder.size(); i++) {
-            backOrder.get(i).draw(canvas);
+            backOrder.get(i).draw(canvas, false);
         }
         canvas.restore();
         scheduleNextFrame();
@@ -482,6 +608,111 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         }
     }
 
+    /**
+     * TalkBack's gift buttons (iOS {@code ProfileGiftOrbitsView.accessibilityElements}): each shown drop is a button named
+     * by its gift and number, top to bottom and left to right, that opens the gift. None while the drops take no touches.
+     */
+    private final class GiftsAccessibility extends ExploreByTouchHelper {
+
+        private final ArrayList<Drop> shown = new ArrayList<>();
+
+        GiftsAccessibility(View host) {
+            super(host);
+        }
+
+        private void collect() {
+            shown.clear();
+            if (!inputs.gates.isInteractive) {
+                return;
+            }
+            for (int i = 0; i < gifts.size(); i++) {
+                final Drop drop = drops.get(String.valueOf(gifts.get(i).id));
+                if (drop != null && drop.visible && drop.alpha > 0.01) {
+                    shown.add(drop);
+                }
+            }
+            Collections.sort(shown, (a, b) -> {
+                final double ay = (a.y - a.radius) * u;
+                final double by = (b.y - b.radius) * u;
+                if (Math.abs(ay - by) > 1.0) {
+                    return Double.compare(ay, by);
+                }
+                return Double.compare(a.x - a.radius, b.x - b.radius);
+            });
+        }
+
+        private int idOf(Drop drop) {
+            for (int i = 0; i < gifts.size(); i++) {
+                if (gifts.get(i) == drop.gift) {
+                    return i;
+                }
+            }
+            return INVALID_ID;
+        }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            collect();
+            for (int i = shown.size() - 1; i >= 0; i--) {
+                final Drop drop = shown.get(i);
+                if (Math.hypot(x - drop.x * u, y - drop.y * u) <= drop.radius * u) {
+                    return idOf(drop);
+                }
+            }
+            return INVALID_ID;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> virtualViewIds) {
+            collect();
+            for (int i = 0; i < shown.size(); i++) {
+                final int id = idOf(shown.get(i));
+                if (id != INVALID_ID) {
+                    virtualViewIds.add(id);
+                }
+            }
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int virtualViewId, @NonNull AccessibilityNodeInfoCompat node) {
+            final Drop drop = virtualViewId >= 0 && virtualViewId < gifts.size() ? drops.get(String.valueOf(gifts.get(virtualViewId).id)) : null;
+            if (drop == null) {
+                node.setContentDescription("");
+                node.setBoundsInParent(new Rect(0, 0, 1, 1));
+                return;
+            }
+            node.setContentDescription(label(drop.gift));
+            node.setClassName("android.widget.Button");
+            node.setClickable(true);
+            node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+            final int left = (int) Math.floor((drop.x - drop.radius) * u);
+            final int top = (int) Math.floor((drop.y - drop.radius) * u);
+            final int right = (int) Math.ceil((drop.x + drop.radius) * u);
+            final int bottom = (int) Math.ceil((drop.y + drop.radius) * u);
+            node.setBoundsInParent(new Rect(left, top, Math.max(right, left + 1), Math.max(bottom, top + 1)));
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int virtualViewId, int action, @Nullable Bundle arguments) {
+            if (action == AccessibilityNodeInfoCompat.ACTION_CLICK && virtualViewId >= 0 && virtualViewId < gifts.size()) {
+                onGiftClick(gifts.get(virtualViewId));
+                return true;
+            }
+            return false;
+        }
+    }
+
+    /** A gift's name for TalkBack: its title and number, as its sheet shows them. */
+    private static String label(Gift gift) {
+        if (gift.unique != null) {
+            return gift.unique.title + " #" + LocaleController.formatNumber(gift.unique.num, ',');
+        }
+        // A gift made from an emoji status has its slug ("Name-123").
+        final String slug = gift.slug != null ? gift.slug : "";
+        final int dash = slug.lastIndexOf('-');
+        return dash > 0 ? slug.substring(0, dash) + " #" + slug.substring(dash + 1) : slug;
+    }
+
     /** The drops in front of the avatar and the avatar's rim light. */
     private final class FrontView extends View {
 
@@ -490,8 +721,17 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         private boolean rimFailed;
         private final float[] rimUniforms = new float[ProfileGiftDropShaders.MAX_LIGHTS * 8];
 
+        private final GiftsAccessibility accessibility;
+
         FrontView(Context context) {
             super(context);
+            accessibility = new GiftsAccessibility(this);
+            ViewCompat.setAccessibilityDelegate(this, accessibility);
+        }
+
+        @Override
+        protected boolean dispatchHoverEvent(MotionEvent event) {
+            return accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
         }
 
         @Override
@@ -504,7 +744,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
             canvas.clipRect(0, 0, getWidth(), expandY);
             drawRim(canvas);
             for (int i = 0; i < frontOrder.size(); i++) {
-                frontOrder.get(i).draw(canvas);
+                frontOrder.get(i).draw(canvas, true);
             }
             canvas.restore();
             if (clockRunning) {
@@ -646,12 +886,20 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
             playing = isPlaying;
         }
 
-        void draw(Canvas canvas) {
+        void draw(Canvas canvas, boolean front) {
             if (!visible || alpha <= 0.01) {
                 return;
             }
             final float px = (float) (x * u);
             final float py = (float) (y * u);
+            if (!shaderFailed && lensEnabled(canvas)) {
+                try {
+                    drawLens(canvas, front);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                    lensFailed = true;
+                }
+            }
             canvas.save();
             canvas.translate(px, py);
             final boolean shaded = Build.VERSION.SDK_INT >= 33 && !shaderFailed && drawShader(canvas, true);
@@ -665,6 +913,45 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 drawFallbackFront(canvas);
             }
             canvas.restore();
+        }
+
+        private Object lensNode;
+        private RuntimeShader lensShader;
+
+        /**
+         * The drop's lens (iOS {@code ProfileGiftLensLayers}): the capture of what is behind it, its side the amount
+         * beyond the drop in 32 pt steps, sampled through the drop by the lens shader as the node's render effect. Under
+         * the body, faded with the drop.
+         */
+        @RequiresApi(33)
+        private void drawLens(Canvas canvas, boolean front) {
+            final RenderNode source = lensSource(front);
+            final double r = Math.max(radius, 0.5);
+            final float side = (float) (ProfileGiftDropShaders.lensSide(r) * u);
+            final int left = Math.round((float) (x * u) - side / 2f);
+            final int top = Math.round((float) (y * u) - side / 2f);
+            final int size = (int) Math.ceil(side);
+            if (lensNode == null) {
+                lensNode = new RenderNode("profileGiftLens");
+                lensShader = new RuntimeShader(ProfileGiftDropShaders.LENS);
+            }
+            final RenderNode node = (RenderNode) lensNode;
+            node.setPosition(left, top, left + size, top + size);
+            final RecordingCanvas c = node.beginRecording(size, size);
+            try {
+                c.translate(-left, -top);
+                c.drawRenderNode(source);
+            } finally {
+                node.endRecording();
+            }
+            lensShader.setFloatUniform("uGeometry", (float) r, u, 1f / u, 0f);
+            lensShader.setFloatUniform("uMotion", (float) (time % 3600.0), (float) (flowPhase % 3600.0), (float) wobble, 0f);
+            lensShader.setFloatUniform("uPullSquash", (float) pullX, (float) pullY, (float) squashX, (float) squashY);
+            lensShader.setFloatUniform("uLens", (float) ProfileGiftDropShaders.LENS_MAGNIFICATION, (float) ProfileGiftDropShaders.LENS_RIM_PULL,
+                (float) (x * u) - left, (float) (y * u) - top);
+            node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(lensShader, "uBackdrop"));
+            node.setAlpha((float) Math.min(1.0, alpha));
+            canvas.drawRenderNode(node);
         }
 
         /** The gift's sticker floats in the liquid as its middle does (0.45 of the pull): about its width, a fifth larger held, swaying ±5°. */

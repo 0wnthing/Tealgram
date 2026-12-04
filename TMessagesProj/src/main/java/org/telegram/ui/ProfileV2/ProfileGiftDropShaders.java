@@ -315,4 +315,108 @@ final class ProfileGiftDropShaders {
         "    float3 c = clamp(light, 0.0, 1.0) * band * 1.8 + clamp(wash, 0.0, 1.0) * inner * 0.4;\n" +
         "    return half4(half3(c), 0.0);\n" +
         "}\n";
+
+    /** How much stronger than the demo's the lens bends (iOS {@code profileGiftLensStrength}): 3.5 times. */
+    static final double LENS_STRENGTH = 3.5;
+    /** The middle's magnification, at most 0.7: past 1 the middle would sample the backdrop upside down. */
+    static final double LENS_MAGNIFICATION = Math.min(0.34 * LENS_STRENGTH, 0.7);
+    static final double LENS_RIM_PULL = 0.42 * LENS_STRENGTH;
+
+    /** The factor a point at {@code rho} samples the backdrop at, from the middle (iOS {@code profileGiftLensProfile}). */
+    static double lensProfile(double rho) {
+        return 1.0 - LENS_MAGNIFICATION * (1.0 - rho * rho) + LENS_RIM_PULL * Math.pow(rho, 4.0);
+    }
+
+    /** How far beyond the drop the backdrop is sampled (points): a tenth above the largest shift. */
+    static double lensAmount(double radius) {
+        return radius * (LENS_RIM_PULL + 0.02) * 1.1;
+    }
+
+    /** The side of the lens's capture (points): the amount beyond the drop, in 32 pt steps so it keeps its size as the drop breathes. */
+    static double lensSide(double radius) {
+        return Math.max(32.0, Math.ceil((radius + lensAmount(radius) + 2.0) * 2.0 / 32.0) * 32.0);
+    }
+
+    /**
+     * The drop's lens (iOS {@code profileGiftLensMapFragment} and {@code profileGiftLensMaskFragment} in one pass): the
+     * backdrop behind the drop ({@code uBackdrop}, the capture in pixels) sampled through the drop. The middle magnifies,
+     * towards the rim the backdrop is pulled in from further out and squeezed into a ring, the liquid sways it a little,
+     * and the drop's shape masks it. iOS encodes the shift into a displacement map for Core Animation's filter; here the
+     * shader samples the capture itself. {@code uLens}: the magnification, the rim's pull, the drop's centre (pixels).
+     */
+    static final String LENS =
+        "uniform float4 uGeometry;\n" + // radius, pixels per point, one pixel in points, 0
+        "uniform float4 uMotion;\n" + // time, the flow's phase, the edge's wobble, 0
+        "uniform float4 uPullSquash;\n" +
+        "uniform float4 uLens;\n" +
+        "uniform shader uBackdrop;\n" +
+        "\n" +
+        COMMON.substring(COMMON.indexOf("float sat("), COMMON.indexOf("float hash(")) +
+        COMMON.substring(COMMON.indexOf("float edgeWobble("), COMMON.indexOf("float smoke(")) +
+        "half4 main(float2 position) {\n" +
+        "    float scale = uGeometry.y;\n" +
+        "    float2 q = (position - uLens.zw) / scale;\n" +
+        "    float radius = uGeometry.x;\n" +
+        "    float time = uMotion.x;\n" +
+        "    float2 sp; float sd; float srho; float sr; float sfollow; float2 sside; float sstretch;\n" +
+        "    dropShape(q, radius, uMotion.y, uMotion.z, uPullSquash.xy, uPullSquash.zw, sp, sd, srho, sr, sfollow, sside, sstretch);\n" +
+        "    float inside = edgeCoverage(sd);\n" +
+        "    if (inside <= 0.0) {\n" +
+        "        return half4(0.0);\n" +
+        "    }\n" +
+        "    float rho = min(srho, 1.0);\n" +
+        "    float rho2 = rho * rho;\n" +
+        "    float lens = 1.0 - uLens.x * (1.0 - rho2) + uLens.y * rho2 * rho2;\n" +
+        "    float2 uv = sp / radius;\n" +
+        "    float2 sway = float2(sin(uv.y * 2.6 + time * 0.9), cos(uv.x * 2.3 - time * 0.8)) * radius * 0.02 * (0.3 + 0.7 * rho);\n" +
+        "    float2 shift = sp * (lens - 1.0) + sway;\n" +
+        "    return uBackdrop.eval(position + shift * scale) * half(inside);\n" +
+        "}\n";
+
+    /**
+     * The drops' light on a glass button's edge (iOS {@code profileGiftLightFragment}'s button branch, {@code glassGlint}):
+     * a drop nearby lights the rounded rectangle's edge on its side, seen from each point of the edge. In points, the box's
+     * own: {@code uShape} the centre and half sides, {@code uExtra} pixels per point and the corner. Two {@code float4} a
+     * drop: x, y, radius, strength; r, g, b, 0. Drawn additively (plus).
+     */
+    static final String GLINT =
+        "uniform float4 uShape;\n" +
+        "uniform float4 uExtra;\n" +
+        "uniform float4 uDrops[24];\n" +
+        "uniform float uCount;\n" +
+        "\n" +
+        "half4 main(float2 pixel) {\n" +
+        "    float2 position = pixel / uExtra.x;\n" +
+        "    float2 p = position - uShape.xy;\n" +
+        "    float corner = uExtra.y;\n" +
+        "    float2 q = abs(p) - uShape.zw + corner;\n" +
+        "    float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;\n" +
+        "    float bandX = (sd + 0.9) / 1.1;\n" +
+        "    float band = exp(-bandX * bandX);\n" +
+        "    float inner = exp(-max(-sd, 0.0) / 14.0) * (1.0 - smoothstep(-0.6, 0.2, sd));\n" +
+        "    if (band < 0.004 && inner < 0.004) {\n" +
+        "        return half4(0.0);\n" +
+        "    }\n" +
+        "    float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);\n" +
+        "    float2 n = (q.x > 0.0 && q.y > 0.0) ? normalize(q) * s : (q.x > q.y ? float2(s.x, 0.0) : float2(0.0, s.y));\n" +
+        "    float3 light = float3(0.0);\n" +
+        "    float3 wash = float3(0.0);\n" +
+        "    for (int i = 0; i < 12; i++) {\n" +
+        "        if (float(i) < uCount) {\n" +
+        "            float4 a = uDrops[i * 2];\n" +
+        "            float3 tint = uDrops[i * 2 + 1].rgb;\n" +
+        "            float r = a.z;\n" +
+        "            float2 to = a.xy - position;\n" +
+        "            float far = max(length(to), 1.0);\n" +
+        "            float gap = max(far - r, 0.0);\n" +
+        "            float near = exp(-gap / 26.0) * a.w;\n" +
+        "            float halfAngle = asin(clamp(r / far, 0.0, 1.0)) + 0.5;\n" +
+        "            float facing = dot(n, to / far);\n" +
+        "            light += tint * smoothstep(cos(halfAngle), 1.0, facing) * near;\n" +
+        "            wash += tint * smoothstep(cos(halfAngle + 0.5), 1.0, facing) * near;\n" +
+        "        }\n" +
+        "    }\n" +
+        "    float3 c = clamp(light, 0.0, 1.0) * band * 1.8 + clamp(wash, 0.0, 1.0) * inner * 0.4;\n" +
+        "    return half4(half3(c), 0.0);\n" +
+        "}\n";
 }
