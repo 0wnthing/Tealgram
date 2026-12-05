@@ -516,6 +516,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
 
         /** The opaque background of a fullscreen page whose list has no sections to draw it. */
         private boolean drawPageBackground;
+        /** The host's backdrop instead of the background color, see SharedMediaLayout#setPagesBackdrop. */
+        @Nullable
+        private RecyclerListView.SectionsBackdrop backdrop;
         private final Paint backgroundPaint = new Paint();
         private Theme.ResourcesProvider resourcesProvider;
 
@@ -577,8 +580,13 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 wallpaper.draw(canvas);
                 canvas.restore();
             } else if (drawPageBackground) {
-                backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
-                canvas.drawRect(-side, top, getWidth() + side, bottom, backgroundPaint);
+                if (backdrop != null && backdrop.isActive()) {
+                    // the host's backdrop, e.g. a colored profile's (its sections over it, see setPagesBackdrop)
+                    backdrop.draw(this, canvas, null, -side, top, getWidth() + side, bottom);
+                } else {
+                    backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+                    canvas.drawRect(-side, top, getWidth() + side, bottom, backgroundPaint);
+                }
             }
         }
 
@@ -12012,6 +12020,37 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             }
             if (listView != null && listView.getVisibility() == VISIBLE) {
                 Blur3Utils.captureRelativeParent(listView, canvas, position, listView, root);
+            }
+        }
+    }
+
+    @Nullable
+    private RecyclerListView.SectionsBackdrop pagesBackdrop;
+
+    /**
+     * The host's backdrop under the pages, instead of their background color while it is active (a colored profile's
+     * gradient): the fullscreen pages' own background and the corners of their sections. The wallpapers stay.
+     */
+    public void setPagesBackdrop(@Nullable RecyclerListView.SectionsBackdrop backdrop) {
+        pagesBackdrop = backdrop;
+        for (MediaPage page : mediaPages) {
+            if (page != null) {
+                page.backdrop = backdrop;
+                page.listView.setSectionsBackdrop(backdrop);
+                page.invalidate();
+            }
+        }
+    }
+
+    /** The backdrop changed (it came, it went, it moved): the pages draw it again. */
+    public void invalidatePagesBackdrop() {
+        if (pagesBackdrop == null) {
+            return;
+        }
+        for (MediaPage page : mediaPages) {
+            if (page != null && page.getVisibility() == VISIBLE) {
+                page.invalidate();
+                page.listView.invalidate();
             }
         }
     }

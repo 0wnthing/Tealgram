@@ -56,8 +56,10 @@ import java.util.List;
  * A port of Telegram-iOS's {@code ProfileGiftOrbitsView}: the same orbit ({@link ProfileOrbit}), placement
  * ({@link ProfileGiftPlacement}), snow globes ({@link ProfileGiftSparkles}) and drop shaders ({@link ProfileGiftDropShaders}).
  * <p>
- * Two views, as iOS's two containers: this one, under the avatar, draws the drops behind it; {@link #getFrontView()},
- * which the profile puts right above the avatar, draws those in front and the avatar's rim light. The orbit steps once a
+ * Two views, as iOS's two containers: this one, under the avatar, draws the drops behind it; {@link #getFrontView()}
+ * draws those in front and the avatar's rim light. Unlike iOS, where both are under the titles and the buttons, the
+ * profile puts the front view over everything in its header (the name, the status, the buttons): the drops in front of
+ * the avatar pass over them, and a touch on one of them takes it before the button under it. The orbit steps once a
  * frame in this view's draw (it draws first), on the frame's animation time.
  * <p>
  * On iOS the drops' motion during the profile's open and its flights is baked into render-server keyframes, so a busy
@@ -108,8 +110,11 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         /** The header's backdrop (its colour, pattern and club light). */
         void drawBackdrop(Canvas canvas);
 
-        /** The avatar as the page shows it (behind the drops in front of it). */
-        void drawAvatar(Canvas canvas);
+        /**
+         * What the drops in front of the avatar are over, as the page shows it: the avatar, and the name, the status and
+         * the buttons under it (the front view is drawn over them all).
+         */
+        void drawFront(Canvas canvas);
     }
 
     private LensBackdrop lensBackdrop;
@@ -128,7 +133,10 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         return Build.VERSION.SDK_INT >= 33 && lensBackdrop != null && !lensFailed && canvas.isHardwareAccelerated();
     }
 
-    /** The capture the drops sample: the backdrop, and for the drops in front of the avatar the avatar over it; once a frame. */
+    /**
+     * The capture the drops sample: the backdrop, and for the drops in front of the avatar the avatar, the titles and the
+     * buttons over it; once a frame.
+     */
     @RequiresApi(33)
     private RenderNode lensSource(boolean front) {
         if (lensBackNode == null) {
@@ -157,7 +165,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
             final RecordingCanvas c = frontNode.beginRecording();
             try {
                 c.drawRenderNode(back);
-                lensBackdrop.drawAvatar(c);
+                lensBackdrop.drawFront(c);
             } finally {
                 frontNode.endRecording();
             }
@@ -743,7 +751,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         return dash > 0 ? slug.substring(0, dash) + " #" + slug.substring(dash + 1) : slug;
     }
 
-    /** The drops in front of the avatar and the avatar's rim light. */
+    /** The drops in front of the avatar and the avatar's rim light, over the header's titles and buttons. */
     private final class FrontView extends View {
 
         private Paint rimPaint;
@@ -761,7 +769,9 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
 
         @Override
         protected boolean dispatchHoverEvent(MotionEvent event) {
-            return accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+            // Only over a gift: this view covers the whole header over the name, the status and the buttons, so a hover
+            // elsewhere goes on to them, without this view announcing itself (it has no content of its own).
+            return accessibility.dispatchHoverEvent(event);
         }
 
         @Override

@@ -125,3 +125,38 @@ backdrop and the avatar only, unblurred. Android has no Reduce Transparency sett
   and left to right, that opens the gift; none while the drops take no touches.
 - **The debug menu** (long press on the version in Settings) has "Disable Profile v2" / "Enable Profile v2", the local
   switch (`ProfileV2.setLocallyDisabled`); profiles opened after it use the chosen screen.
+
+## Stage 5: the gifts over the titles, the colour over the whole page
+
+Two deliberate departures from iOS, asked for on Android.
+
+- **The gifts in front of the avatar are over the name, the status and the buttons.** On iOS both gift containers are
+  under the header's content node (the titles and the buttons), and the drops keep out of their strip. Here the front
+  view is the last child of the header's container, drawn after everything in it (also after what the container draws
+  over its children: the status's transition text and the photo set by the user), so the drops in front of the avatar
+  pass over the name, the status, the action buttons and the music and balance pills. The drops behind the avatar stay
+  under everything, as before.
+  - **The lens** (Android 13+) of a drop in front samples the header's backdrop and everything the container draws under
+    the front view (`LensBackdrop.drawFront`, `HeaderContainer.drawUnderGiftsFront`): the titles and the buttons are
+    refracted through the drop instead of vanishing behind it. They are drawn as their render nodes, so a change of the
+    name or a button shows through a resting drop too. Below 13 the drops are the glass ball, as before, over the titles.
+  - **Touches**: being the last child, the front view sees a touch first, and takes only a touch-down on a drop (grab,
+    throw, a tap opens the gift); anywhere else the touch falls through to the button, the name or the status under it,
+    and a horizontal drag elsewhere in the gifts' area still spins the rings. A drop over a button takes a touch on it, as
+    what is drawn on top does; the button is tappable again as soon as the drop moves on.
+  - **TalkBack**: the front view answers a hover only over a drop, so exploring the name and the buttons is unchanged,
+    and it no longer announces itself as an empty, screen-wide element.
+- **A coloured profile is coloured all over** (iOS's `ProfileColorExtent.page`; iOS ships `.header` since 2026-11-26).
+  The header's gradient (a profile colour or a collectible's) goes on behind the rows' cards and the media pages, fixed
+  to the screen as the header's is, with the night club's light over it (its dim and its pools reach the whole page, so
+  no seam at the header's bottom). The cards keep the theme's colours, the texts between them (the footers, the version)
+  turn white. The pattern of the gift stays in the header, as on iOS.
+  - The page is drawn by `TopView.drawPageBackdrop`: by the rows' list under its cards, by the media pages as their
+    background, by the sections' decoration as the corners of the cards (`RecyclerListView.SectionsBackdrop`, which
+    `BitmapSectionsItemDecoration` draws instead of its corner bitmaps and background rectangles while it is active),
+    and into the glass's capture, so the glass over the page (the tabs, the header's buttons) is tinted by it.
+  - It fades with the gradient (the open from a chat's avatar, a colour that comes or goes) and as the media take the
+    screen, where the header turns into the simple screens' glass on the page's standard background, as before.
+  - **The collapse**: a coloured profile keeps its colour as the header collapses (the header's simple glass would put a
+    plain band over a coloured page); the rows go under the coloured bar, the name and the icons stay white.
+  - Without a colour, and with Profile v2 off, nothing changes: the sections draw their bitmaps over the grey page.

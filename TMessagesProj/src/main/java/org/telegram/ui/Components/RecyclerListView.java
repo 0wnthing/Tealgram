@@ -3400,6 +3400,32 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
 
     public static final int TAG_NOT_SECTION = -33024;
 
+    /**
+     * What shows around and between the sections instead of their background color, e.g. a screen-wide gradient behind
+     * the list: the sections' corners and, where the sections draw the background, the background itself. Only the
+     * sections drawn by {@link BitmapSectionsItemDecoration} (not the legacy ones) take it.
+     */
+    public interface SectionsBackdrop {
+        /** Whether it shows now: otherwise the sections are drawn over their background color as usual. */
+        boolean isActive();
+
+        /** Fills {@code shape}, or the rectangle without one, in the coordinates of {@code list}; the rectangle bounds the shape. */
+        void draw(View list, Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom);
+    }
+
+    private SectionsBackdrop sectionsBackdrop;
+
+    public void setSectionsBackdrop(SectionsBackdrop backdrop) {
+        if (sectionsBackdrop != backdrop) {
+            sectionsBackdrop = backdrop;
+            invalidate();
+        }
+    }
+
+    public SectionsBackdrop getSectionsBackdrop() {
+        return sectionsBackdrop;
+    }
+
     public void disableSections() {
         ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
         bitmapSectionsDrawBackground = false;
