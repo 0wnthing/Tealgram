@@ -53,6 +53,16 @@ public final class ReplyStayMath {
     }
 
     /**
+     * The same when the sent messages were added to the loaded list: the stock code has already counted every new
+     * message, the sent ones included ({@code after}), so they are taken back out and the send counts once, and only when
+     * the counter was showing before ({@code before > 0}).
+     */
+    public static int counterAfterStay(int before, int after, int sent) {
+        final int others = Math.max(0, after - before - sent);
+        return before + others + (before > 0 && sent > 0 ? 1 : 0);
+    }
+
+    /**
      * How many replies a plate counts: an album sent as a reply is one reply. {@code groupIds[i]} is 0 for a single
      * message.
      */

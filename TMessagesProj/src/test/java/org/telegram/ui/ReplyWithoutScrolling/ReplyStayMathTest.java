@@ -53,6 +53,19 @@ public class ReplyStayMathTest {
     }
 
     @Test
+    public void aSendThatStaysCountsOnceWhenTheListAlreadyCountedIt() {
+        // the stock code counted the sent message (0 -> 1): with no counter shown it shows none
+        assertEquals(0, ReplyStayMath.counterAfterStay(0, 1, 1));
+        // a counter of 3 goes to 4, not 5
+        assertEquals(4, ReplyStayMath.counterAfterStay(3, 4, 1));
+        // an album of 3 still counts once
+        assertEquals(4, ReplyStayMath.counterAfterStay(3, 6, 3));
+        // incoming messages in the same batch still count
+        assertEquals(6, ReplyStayMath.counterAfterStay(3, 6, 1));
+        assertEquals(2, ReplyStayMath.counterAfterStay(0, 3, 1));
+    }
+
+    @Test
     public void anAlbumCountsAsOneReply() {
         assertEquals(1, ReplyStayMath.countReplies(new long[]{7, 7, 7}, 3));
         assertEquals(3, ReplyStayMath.countReplies(new long[]{0, 0, 0}, 3));

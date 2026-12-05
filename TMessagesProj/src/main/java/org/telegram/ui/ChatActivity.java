@@ -26961,6 +26961,7 @@ public class ChatActivity extends BaseFragment implements
         // Reply Without Scrolling: whether a message just sent from here keeps the chat in place (decided before the list changes)
         final int replyStay = replyStayDecide(arr);
         final boolean replyStayKeeps = replyStay != ReplyStayMath.STOCK && !replyStayAtEnd;
+        final int replyStayUnreadBefore = newUnreadMessageCount;
 
         boolean reloadMegagroup = false;
         if (justCreatedTopic) {
@@ -27497,7 +27498,7 @@ public class ChatActivity extends BaseFragment implements
                     } else {
                         if (replyStayKeeps) {
                             // Reply Without Scrolling: the chat stays; the "scroll down" counter, if shown, counts the sent message
-                            newUnreadMessageCount = ReplyStayMath.counterAfterStay(newUnreadMessageCount);
+                            newUnreadMessageCount = ReplyStayMath.counterAfterStay(replyStayUnreadBefore, newUnreadMessageCount, replyStaySentCount);
                         }
                         if (newUnreadMessageCount != 0 && sideControlsButtonsLayout != null) {
                             if (prevSetUnreadCount != newUnreadMessageCount) {
@@ -35578,6 +35579,8 @@ public class ChatActivity extends BaseFragment implements
 
     /** Whether the chat was at its end when the last send was decided (then the send scrolls as today). */
     private boolean replyStayAtEnd = true;
+    /** How many messages just sent from here the last decided batch held (the stock code counts them as unread). */
+    private int replyStaySentCount;
     /** When a send last kept the chat in place, for the sends that scroll down on their own right after sending. */
     private long replyStayKeptTime;
     private ReplyStayIndex.Listener replyStayListener;
@@ -35598,11 +35601,14 @@ public class ChatActivity extends BaseFragment implements
             return ReplyStayMath.STOCK;
         }
         MessageObject sent = null;
+        replyStaySentCount = 0;
         for (int i = 0; i < arr.size(); i++) {
             final MessageObject obj = arr.get(i);
             if (obj != null && obj.messageOwner != null && obj.isOut() && obj.wasJustSent && !obj.scheduled && !obj.messageOwner.from_scheduled && obj.getDialogId() == dialog_id) {
-                sent = obj;
-                break;
+                if (sent == null) {
+                    sent = obj;
+                }
+                replyStaySentCount++;
             }
         }
         if (sent == null) {
@@ -35788,7 +35794,7 @@ public class ChatActivity extends BaseFragment implements
         }
         if (plate.hasFailed()) {
             final ReplyStayIndex.Reply failed = plate.shown();
-            final MessageObject inChat = messagesDict[0].get(failed.id);
+            final MessageObject inChat = messagesDict[0].get(failed.currentId());
             final MessageObject toRetry = inChat != null ? inChat : failed.message;
             final int sourceId = source.getId();
             AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, payStars -> {
@@ -35801,7 +35807,7 @@ public class ChatActivity extends BaseFragment implements
         }
         final ReplyStayIndex.Reply first = plate.first();
         if (first != null) {
-            scrollToMessageId(first.id, source.getId(), true, 0, true, 0);
+            scrollToMessageId(first.currentId(), source.getId(), true, 0, true, 0);
         }
     }
 

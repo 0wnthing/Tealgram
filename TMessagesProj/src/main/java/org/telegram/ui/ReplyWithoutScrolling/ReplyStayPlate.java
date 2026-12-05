@@ -31,10 +31,13 @@ import org.telegram.ui.Components.Text;
  */
 public final class ReplyStayPlate {
 
-    /** Between the bubble (or the bot buttons under it) and the plate. */
-    public static final int GAP_TOP_DP = 4;
-    public static final int HEIGHT_DP = 40;
+    /** Between the bubble's body (or the sticker, or the bot buttons under the bubble) and the plate. */
+    public static final int GAP_TOP_DP = 3;
+    public static final int HEIGHT_DP = 42;
     public static final int GAP_BOTTOM_DP = 4;
+    /** Left of the texts: the inset, the line and the space after it. */
+    private static final int TEXT_LEFT_DP = 10 + 3 + 8;
+    private static final int TEXT_RIGHT_DP = 12;
 
     private static final int LINE_COLOR = 0xFFA78BFA;
     private static final int LINE_COLOR_FAILED = 0xFFFF6B6B;
@@ -86,14 +89,12 @@ public final class ReplyStayPlate {
             titleText = count > 1 ? LocaleController.formatPluralString("ReplyStayReplies", count) : LocaleController.getString(R.string.ReplyStayYourReply);
             previewText = previewOf(shown == null ? null : shown.message);
         }
-        final int textMax = Math.max(dp(40), maxWidth - dp(12 + 3 + 8 + 12));
         title = new Text(titleText, 13, AndroidUtilities.bold());
-        title.ellipsize(textMax);
         final Text p = new Text("", 13);
         p.setText(Emoji.replaceEmoji(previewText, p.paint.getFontMetricsInt(), false));
-        p.ellipsize(textMax);
         preview = p;
-        width = Math.min(maxWidth, dp(12 + 3 + 8 + 12) + Math.max(dp(64), Math.max(title.getWidth(), preview.getWidth())));
+        // the width the texts would like; the cell widens it to the bubble's and the texts fade out at its end
+        width = Math.min(maxWidth, dp(TEXT_LEFT_DP + TEXT_RIGHT_DP) + Math.max(dp(80), Math.max(title.getCurrentWidth(), preview.getCurrentWidth())));
     }
 
     private static CharSequence previewOf(MessageObject message) {
@@ -123,10 +124,14 @@ public final class ReplyStayPlate {
         final float r = dp(1.5f);
         linePaint.setColor(failed ? LINE_COLOR_FAILED : LINE_COLOR);
         linePaint.setAlpha((int) (255 * alpha));
-        final float lineLeft = rect.left + dp(8);
-        canvas.drawRoundRect(lineLeft, rect.top + dp(6), lineLeft + dp(3), rect.bottom - dp(6), r, r, linePaint);
-        final float textLeft = lineLeft + dp(3 + 7);
-        title.draw(canvas, textLeft, rect.top + dp(13.5f), failed ? LINE_COLOR_FAILED : textColor, alpha);
+        final float lineLeft = rect.left + dp(10);
+        canvas.drawRoundRect(lineLeft, rect.top + dp(7), lineLeft + dp(3), rect.bottom - dp(7), r, r, linePaint);
+        final float textLeft = rect.left + dp(TEXT_LEFT_DP);
+        final float textWidth = Math.max(dp(20), rect.right - dp(TEXT_RIGHT_DP) - textLeft);
+        title.ellipsize(textWidth);
+        preview.ellipsize(textWidth);
+        // two lines centered in the plate, as in the stock reply block
+        title.draw(canvas, textLeft, rect.top + dp(13), failed ? LINE_COLOR_FAILED : textColor, alpha);
         preview.draw(canvas, textLeft, rect.top + dp(29), textColor, alpha * .85f);
     }
 

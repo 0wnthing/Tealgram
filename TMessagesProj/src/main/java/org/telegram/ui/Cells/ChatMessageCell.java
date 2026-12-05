@@ -1085,6 +1085,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     ReplyStayPlate replyStayPlate;
     private int replyStayVersion;
     public int replyStayPadding;
+    /** This cell's bubble as last drawn (the bubble drawables are shared between cells). */
+    private final Rect replyStayBubbleBounds = new Rect();
+    private boolean replyStayBubbleMediaType;
 
     public TopicSeparator topicSeparator;
     public int topicSeparatorTopPadding;
@@ -17444,6 +17447,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (drawable == currentBackgroundDrawable) {
                 // the bubble drawables are shared between cells: keep this cell's bounds for the pkpass part
                 pkPassBubbleBounds.set(drawable.getBounds());
+                // and for the "Your reply" plate, which lines up with the bubble's body under it
+                replyStayBubbleBounds.set(drawable.getBounds());
+                replyStayBubbleMediaType = currentBackgroundDrawable.isMediaType();
             }
         }
     }
@@ -18590,6 +18596,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     private void updateReplyStayPlate(ReplyStayIndex.Plate plate, int version) {
+        if (version != replyStayVersion) {
+            replyStayBubbleBounds.setEmpty();
+        }
         replyStayVersion = version;
         final int oldPadding = replyStayPadding;
         if (plate == null) {
@@ -18601,7 +18610,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (replyStayPlate == null) {
                 replyStayPlate = new ReplyStayPlate(this);
             }
-            final int maxWidth = Math.max(dp(160), Math.min(getParentWidth() - dp(64), Math.max(backgroundWidth, dp(220))));
+            final int maxWidth = Math.max(dp(150), getParentWidth() - dp(72));
             replyStayPlate.set(plate, maxWidth);
             replyStayPadding = ReplyStayPlate.padding();
         }
@@ -18612,6 +18621,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private boolean hasReplyStayPlateToDraw() {
         return replyStayPlate != null && currentMessageObject != null && (replyStayPlate.visible || transitionParams.animateReplyStayPadding);
+    }
+
+    /** Whether the message is drawn in a bubble (not a sticker, a round video or a big emoji on the wallpaper). */
+    private boolean replyStayHasBubble() {
+        return drawBackground && currentMessageObject != null && !currentMessageObject.isAnyKindOfSticker() && !currentMessageObject.isRoundVideo()
+            && currentMessageObject.type != MessageObject.TYPE_EMOJIS && !replyStayBubbleBounds.isEmpty() && !hasInlineBotButtons();
     }
 
     private void drawReplyStayPlate(Canvas canvas) {
@@ -18626,22 +18641,50 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (alpha <= 0f) {
             return;
         }
-        final float areaTop = getHeight() - getPaddingTop() - getPaddingBottom() - getAdditionalPaddingHeight() - transitionParams.deltaTop + transitionParams.deltaBottom - getBottomActionPadding() - getReplyStayPadding();
-        final float top = areaTop + dp(ReplyStayPlate.GAP_TOP_DP);
-        final float width = replyStayPlate.getWidth();
-        final float left;
-        if (currentMessageObject.isOutOwner() && !isCompactLayout()) {
-            left = getBackgroundDrawableRight() - width - dp(mediaBackground ? 0 : 6);
+        final boolean out = currentMessageObject.isOutOwner() && !isCompactLayout();
+        // the plate's column: the bubble's body (its tail and shadow padding left out, as MessageDrawable draws it), or
+        // the sticker / round video / emoji itself
+        float bodyLeft, bodyRight, top;
+        if (replyStayHasBubble()) {
+            final Rect b = replyStayBubbleBounds;
+            final int padding = dp(2);
+            if (replyStayBubbleMediaType) {
+                bodyLeft = b.left + padding;
+                bodyRight = b.right - padding;
+            } else if (currentMessageObject.isOutOwner()) {
+                bodyLeft = b.left + padding;
+                bodyRight = b.right - dp(8);
+            } else {
+                bodyLeft = b.left + dp(8);
+                bodyRight = b.right - padding;
+            }
+            top = b.bottom - padding + dp(ReplyStayPlate.GAP_TOP_DP);
         } else {
-            left = getBackgroundDrawableLeft() + dp(mediaBackground ? 0 : 6);
+            bodyLeft = photoImage.getImageX();
+            bodyRight = photoImage.getImageX2();
+            if (bodyRight - bodyLeft < dp(20)) {
+                bodyLeft = getBackgroundDrawableLeft() + dp(6);
+                bodyRight = getBackgroundDrawableRight() - dp(6);
+            }
+            top = getHeight() - getPaddingTop() - getPaddingBottom() - getAdditionalPaddingHeight() - transitionParams.deltaTop + transitionParams.deltaBottom
+                - getBottomActionPadding() - getReplyStayPadding() + dp(ReplyStayPlate.GAP_TOP_DP);
+        }
+        // as wide as the body; wider only when its texts need it, growing away from the bubble's side
+        final float maxWidth = Math.max(dp(150), getParentWidth() - dp(72));
+        final float width = Math.min(maxWidth, Math.max(bodyRight - bodyLeft, replyStayPlate.getWidth()));
+        final float left;
+        if (out) {
+            left = Math.max(dp(8), bodyRight - width);
+        } else {
+            left = Math.min(bodyLeft, getParentWidth() - dp(8) - width);
         }
         replyStayPlate.rect.set(left, top, left + width, top + dp(ReplyStayPlate.HEIGHT_DP));
 
         canvas.save();
         final float scale = replyStayPlate.getScale() * lerp(0.78f, 1f, appear);
-        canvas.scale(scale, scale, replyStayPlate.rect.centerX(), replyStayPlate.rect.centerY());
+        canvas.scale(scale, scale, out ? replyStayPlate.rect.right : replyStayPlate.rect.left, replyStayPlate.rect.top);
         applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, getX(), viewTop);
-        final float radius = dp(11);
+        final float radius = Math.min(dp(SharedConfig.bubbleRadius), dp(ReplyStayPlate.HEIGHT_DP) / 2f);
         final Paint backgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
         int oldAlpha = backgroundPaint.getAlpha();
         backgroundPaint.setAlpha((int) (oldAlpha * alpha));
@@ -18659,7 +18702,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     private boolean checkReplyStayPlateMotionEvent(MotionEvent event) {
-        if (replyStayPlate == null || currentMessageObject == null) {
+        if (replyStayPlate == null || currentMessageObject == null || checkBoxVisible && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             return false;
         }
         return replyStayPlate.onTouch(event.getActionMasked(), getEventX(event), getEventY(event), () -> {

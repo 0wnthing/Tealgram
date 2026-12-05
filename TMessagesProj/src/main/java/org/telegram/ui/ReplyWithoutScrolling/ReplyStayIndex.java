@@ -39,6 +39,12 @@ public final class ReplyStayIndex implements NotificationCenter.NotificationCent
         public int id;
         public final long groupId;
 
+        /** The id to go to: the delivered message's id once the message itself has it. */
+        public int currentId() {
+            final int messageId = message.getId();
+            return id < 0 && messageId > 0 ? messageId : id;
+        }
+
         Reply(MessageObject message) {
             this.message = message;
             this.id = message.getId();
@@ -223,19 +229,18 @@ public final class ReplyStayIndex implements NotificationCenter.NotificationCent
             }
             final int oldId = (Integer) args[0];
             final int newId = (Integer) args[1];
-            final long dialogId = args.length > 3 && args[3] instanceof Long ? (Long) args[3] : 0;
-            final SparseArray<Plate> dialog = plates.get(dialogId);
-            if (dialog == null) {
-                return;
-            }
-            for (int i = 0; i < dialog.size(); i++) {
-                final Plate plate = dialog.valueAt(i);
-                for (int j = 0; j < plate.replies.size(); j++) {
-                    final Reply reply = plate.replies.get(j);
-                    if (reply.id == oldId) {
-                        reply.id = newId;
-                        changed(plate);
-                        return;
+            // local ids are unique within the account, so every chat's plates are looked through
+            for (int d = 0; d < plates.size(); d++) {
+                final SparseArray<Plate> dialog = plates.valueAt(d);
+                for (int i = 0; i < dialog.size(); i++) {
+                    final Plate plate = dialog.valueAt(i);
+                    for (int j = 0; j < plate.replies.size(); j++) {
+                        final Reply reply = plate.replies.get(j);
+                        if (reply.id == oldId) {
+                            reply.id = newId;
+                            changed(plate);
+                            return;
+                        }
                     }
                 }
             }
