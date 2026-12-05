@@ -80,6 +80,7 @@ public class CustomizeScreenshotSheet extends BottomSheet {
     private final Theme.ResourcesProvider chatProvider;
     private final Drawable chatWallpaper;
     private final boolean chatDark;
+    private final ScreenshotTheme[] appThemes = new ScreenshotTheme[2];
     private final ScreenshotTheme.Switchable theme;
 
     private final FrameLayout root;
@@ -323,7 +324,12 @@ public class CustomizeScreenshotSheet extends BottomSheet {
         if (item != null && item.chatTheme != null && !item.chatTheme.showAsDefaultStub) {
             next = ScreenshotTheme.ofEmojiTheme(currentAccount, item.chatTheme, dark, chatProvider);
         } else if (dark != chatDark) {
-            next = ScreenshotTheme.ofApp(dark, chatProvider);
+            // built once for each mode: its wallpaper is decoded from disk
+            final int index = dark ? 1 : 0;
+            if (appThemes[index] == null) {
+                appThemes[index] = ScreenshotTheme.ofApp(dark, chatProvider);
+            }
+            next = appThemes[index];
         }
         if (next == null) {
             next = ScreenshotTheme.ofChat(chatProvider, chatWallpaper, dark);

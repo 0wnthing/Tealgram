@@ -106,11 +106,15 @@ public class ScreenshotTheme implements Theme.ResourcesProvider {
         return new ScreenshotTheme(chatProvider, colors, wallpaper, dark, true);
     }
 
-    /** The app's own theme for day or night (the one it switches to), with a wallpaper made from its colors. */
+    /**
+     * The app's own theme for day or night, the one the app switches to (as a chat with no theme of its own does when
+     * its mode is forced), with that theme's own wallpaper: the user's, or the theme's default one.
+     */
     public static ScreenshotTheme ofApp(boolean dark, Theme.ResourcesProvider chatProvider) {
         final SparseIntArray colors;
+        final Theme.ThemeInfo themeInfo;
         try {
-            final Theme.ThemeInfo themeInfo = EmojiThemes.getDefaultThemeInfo(dark);
+            themeInfo = EmojiThemes.getDefaultThemeInfo(dark);
             colors = EmojiThemes.getPreviewColors(themeInfo);
         } catch (Exception e) {
             FileLog.e(e);
@@ -133,7 +137,37 @@ public class ScreenshotTheme implements Theme.ResourcesProvider {
                 colors.put(i, defaults[i]);
             }
         }
-        return new ScreenshotTheme(chatProvider, colors, gradientFrom(colors, dark), dark, true);
+        Drawable wallpaper = themeWallpaper(themeInfo, colors);
+        if (wallpaper == null) {
+            wallpaper = gradientFrom(colors, dark);
+        }
+        return new ScreenshotTheme(chatProvider, colors, wallpaper, dark, true);
+    }
+
+    /**
+     * The wallpaper of an app theme that may not be the one in use: the wallpaper the user chose for it, else its
+     * accent's pattern and colors, else Telegram's default one. Built without touching the wallpaper in use.
+     */
+    private static Drawable themeWallpaper(Theme.ThemeInfo themeInfo, SparseIntArray colors) {
+        try {
+            final Theme.ThemeAccent accent = themeInfo.getAccent(false);
+            final Theme.OverrideWallpaperInfo override = accent != null && accent.overrideWallpaper != null ? accent.overrideWallpaper : themeInfo.overrideWallpaper;
+            final boolean defaultTheme = themeInfo.firstAccentIsDefault && themeInfo.currentAccentId == Theme.DEFALT_THEME_ACCENT_ID;
+            final int intensity = override != null
+                ? (int) (override.intensity * 100)
+                : (int) (accent != null ? accent.patternIntensity * 100 : themeInfo.patternIntensity);
+            final Theme.BackgroundDrawableSettings settings = Theme.createBackgroundDrawable(
+                themeInfo, override, colors,
+                accent != null ? accent.patternSlug : null,
+                null, -1, intensity, 0, defaultTheme,
+                false, false, accent != null && accent.patternMotion,
+                null, true
+            );
+            return settings != null ? settings.wallpaper : null;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return null;
+        }
     }
 
     private static Drawable gradientFrom(SparseIntArray colors, boolean dark) {
@@ -159,11 +193,6 @@ public class ScreenshotTheme implements Theme.ResourcesProvider {
 
     public boolean ownsResources() {
         return ownResources;
-    }
-
-    /** The color of incoming bubbles: the footer ("Telegram" and the logo) is drawn in it. */
-    public int getIncomingBubbleColor() {
-        return getColor(Theme.key_chat_inBubble);
     }
 
     // ---- resources, built as ChatActivity.ThemeDelegate builds them for a chat theme ----

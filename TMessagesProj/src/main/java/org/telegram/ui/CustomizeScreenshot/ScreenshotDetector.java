@@ -56,6 +56,7 @@ public class ScreenshotDetector {
     private long lastImageId = -1;
     private long lastFiredAt;
     private int generation;
+    private boolean checking;
 
     public ScreenshotDetector(Listener listener) {
         this.listener = listener;
@@ -77,6 +78,7 @@ public class ScreenshotDetector {
 
     public void stop() {
         generation++;
+        checking = false;
         if (activity != null && captureCallback != null && Build.VERSION.SDK_INT >= 34) {
             try {
                 activity.unregisterScreenCaptureCallback((Activity.ScreenCaptureCallback) captureCallback);
@@ -152,19 +154,42 @@ public class ScreenshotDetector {
         }
     }
 
+    /**
+     * Screenshot apps insert the image row first (still pending on Android 10+) and fill it in later, so the newest
+     * image is looked up at once, pending rows included, and again a little later in case the row was not there yet.
+     */
+    private static final long[] CHECK_DELAYS_MS = {0, 250, 700, 1500};
+
     private void checkLatestImage() {
-        final int gen = generation;
+        if (checking) {
+            return;
+        }
+        checking = true;
+        checkLatestImage(generation, 0);
+    }
+
+    private void checkLatestImage(int gen, int attempt) {
         Utilities.globalQueue.postRunnable(() -> {
             final long id = latestScreenshotId();
-            if (id < 0) {
-                return;
-            }
             AndroidUtilities.runOnUIThread(() -> {
-                if (gen != generation || id == lastImageId) {
+                if (gen != generation) {
                     return;
                 }
-                lastImageId = id;
-                fire();
+                if (id >= 0) {
+                    checking = false;
+                    if (id != lastImageId) {
+                        lastImageId = id;
+                        fire();
+                    }
+                } else if (attempt + 1 < CHECK_DELAYS_MS.length) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (gen == generation) {
+                            checkLatestImage(gen, attempt + 1);
+                        }
+                    }, CHECK_DELAYS_MS[attempt + 1] - CHECK_DELAYS_MS[attempt]);
+                } else {
+                    checking = false;
+                }
             });
         });
     }
@@ -181,12 +206,20 @@ public class ScreenshotDetector {
         };
         Cursor cursor = null;
         try {
-            if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 final android.os.Bundle args = new android.os.Bundle();
                 args.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[]{MediaStore.Images.Media.DATE_ADDED});
                 args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
                 args.putInt(ContentResolver.QUERY_ARG_LIMIT, 1);
+                args.putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE);
                 cursor = resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, args, null);
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                final Uri uri = Build.VERSION.SDK_INT >= 29 ? MediaStore.setIncludePending(MediaStore.Images.Media.EXTERNAL_CONTENT_URI) : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                final android.os.Bundle args = new android.os.Bundle();
+                args.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[]{MediaStore.Images.Media.DATE_ADDED});
+                args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+                args.putInt(ContentResolver.QUERY_ARG_LIMIT, 1);
+                cursor = resolver.query(uri, projection, args, null);
             } else {
                 cursor = resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null, MediaStore.Images.Media.DATE_ADDED + " DESC LIMIT 1");
             }

@@ -521,6 +521,9 @@ public class ScreenshotPreview extends FrameLayout {
         animateFades(true);
         AndroidUtilities.cancelRunOnUIThread(hideFades);
         AndroidUtilities.runOnUIThread(hideFades, 600);
+        // the date's and the footer's pills show the wallpaper behind them, which moved
+        header.invalidate();
+        footer.invalidate();
         invalidate();
     }
 
@@ -1293,7 +1296,7 @@ public class ScreenshotPreview extends FrameLayout {
                 textPaint.setTextSize(dp(Math.max(16, org.telegram.messenger.SharedConfig.fontSize) - 2));
                 textPaint.setTypeface(AndroidUtilities.bold());
             }
-            textPaint.setColor(Theme.getColor(Theme.key_chat_serviceText, theme));
+            textPaint.setColor(serviceTextColor());
             if (layout == null || !date.equals(text) || layout.getPaint().getTextSize() != textPaint.getTextSize()) {
                 text = date;
                 layout = new StaticLayout(date, textPaint, (int) Math.ceil(textPaint.measureText(date)) + 1, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false);
@@ -1301,12 +1304,7 @@ public class ScreenshotPreview extends FrameLayout {
             final float w = layout.getWidth() + dp(16);
             final float h = layout.getHeight() + dp(8);
             pill.set((width - w) / 2f, (height - h) / 2f + dp(2), (width + w) / 2f, (height + h) / 2f + dp(2));
-            theme.applyServiceShaderMatrix(ScreenshotPreview.this.getWidth(), getWallpaperHeight(ScreenshotPreview.this.getWidth()), 0, offsetY + pill.top);
-            final Paint background = Theme.getThemePaint(Theme.key_paint_chatActionBackground, theme);
-            canvas.drawRoundRect(pill, h / 2f, h / 2f, background);
-            if (theme.hasGradientService() && Theme.chat_actionBackgroundGradientDarkenPaint != null) {
-                canvas.drawRoundRect(pill, h / 2f, h / 2f, Theme.chat_actionBackgroundGradientDarkenPaint);
-            }
+            drawServicePill(canvas, pill, offsetY);
             canvas.save();
             canvas.translate(pill.left + dp(8), pill.top + dp(4));
             layout.draw(canvas);
@@ -1329,19 +1327,27 @@ public class ScreenshotPreview extends FrameLayout {
 
         @Override
         protected void onDraw(@NonNull Canvas canvas) {
-            drawFooter(canvas, getWidth(), getHeight());
+            drawFooter(canvas, getWidth(), getHeight(), getTop() - scrollView.getScrollY());
         }
 
-        /** Draws the plane and "Telegram", in the color of incoming bubbles, centered in {@code width} x {@code height}. */
-        public void drawFooter(Canvas canvas, int width, int height) {
-            final ScreenshotTheme current = theme.get();
-            final int color = current != null ? current.getIncomingBubbleColor() : Theme.getColor(Theme.key_chat_inBubble, theme);
+        private final RectF footerPill = new RectF();
+
+        /**
+         * Draws the plane and "Telegram" on a service pill (like the date's), centered in {@code width} x
+         * {@code height}: it reads on any wallpaper, in any theme. {@code offsetY} is where the footer sits on the
+         * wallpaper, for the pill's blurred background.
+         */
+        public void drawFooter(Canvas canvas, int width, int height, float offsetY) {
+            final int color = serviceTextColor();
             final PorterDuffColorFilter filter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
-            final int planeSize = dp(20);
-            final int wordHeight = dp(15);
+            final int planeSize = dp(16);
+            final int wordHeight = dp(12);
             final int wordWidth = wordmark != null && wordmark.getIntrinsicHeight() > 0 ? wordmark.getIntrinsicWidth() * wordHeight / wordmark.getIntrinsicHeight() : 0;
             final int gap = dp(4);
             final int total = planeSize + gap + wordWidth;
+            final float pillW = total + dp(20), pillH = dp(26);
+            footerPill.set((width - pillW) / 2f, (height - pillH) / 2f, (width + pillW) / 2f, (height + pillH) / 2f);
+            drawServicePill(canvas, footerPill, offsetY);
             int x = (width - total) / 2;
             final int cy = height / 2;
             if (plane != null) {
@@ -1353,9 +1359,28 @@ public class ScreenshotPreview extends FrameLayout {
             if (wordmark != null) {
                 wordmark.setColorFilter(filter);
                 // the wordmark's descender ("g") sits under the line: its box is lowered a little
-                final int top = cy - wordHeight / 2 + dp(1.5f);
+                final int top = cy - wordHeight / 2 + dp(1);
                 wordmark.setBounds(x, top, x + wordWidth, top + wordHeight);
                 wordmark.draw(canvas);
+            }
+        }
+    }
+
+    /** The color of service text (dates, "Telegram") in the look chosen now: the one its service paint has. */
+    private int serviceTextColor() {
+        final Paint paint = Theme.getThemePaint(Theme.key_paint_chatActionText, theme);
+        return paint != null ? paint.getColor() : Theme.getColor(Theme.key_chat_serviceText, theme);
+    }
+
+    /** A service pill (the date's background) in the look chosen now; {@code offsetY} is its place on the wallpaper. */
+    private void drawServicePill(Canvas canvas, RectF pill, float offsetY) {
+        final float r = pill.height() / 2f;
+        theme.applyServiceShaderMatrix(getWidth(), getWallpaperHeight(getWidth()), 0, offsetY + pill.top);
+        canvas.drawRoundRect(pill, r, r, Theme.getThemePaint(Theme.key_paint_chatActionBackground, theme));
+        if (theme.hasGradientService()) {
+            final Paint darken = Theme.getThemePaint(Theme.key_paint_chatActionBackgroundDarken, theme);
+            if (darken != null) {
+                canvas.drawRoundRect(pill, r, r, darken);
             }
         }
     }
@@ -1419,7 +1444,7 @@ public class ScreenshotPreview extends FrameLayout {
         if (last) {
             canvas.save();
             canvas.translate(0, y);
-            footer.drawFooter(canvas, width, footerHeight);
+            footer.drawFooter(canvas, width, footerHeight, y);
             canvas.restore();
         }
     }

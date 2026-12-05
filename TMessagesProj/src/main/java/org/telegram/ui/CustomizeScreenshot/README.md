@@ -30,7 +30,7 @@ treated as GPL v2 like the rest of Telegram for Android (see `LICENSE` at the ro
    - **Share Screen / Share N Screens** draws the screenshot into images, each no taller than a screen (scaled to the
      screenshot's width), never cutting through a message, and opens the share sheet. Each chat gets them as one album
      (a comment becomes its caption). Afterwards the chat says "Screenshot sent to …".
-4. Each image has the date at the top and the plane and "Telegram" at the bottom, in the incoming-bubble color.
+4. Each image has the date at the top and the plane and "Telegram" at the bottom, both on service pills like the chat's dates, so they read on any wallpaper.
 
 ## Files
 
