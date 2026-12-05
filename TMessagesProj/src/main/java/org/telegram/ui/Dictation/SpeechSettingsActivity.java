@@ -349,7 +349,7 @@ public class SpeechSettingsActivity extends UniversalFragment {
         for (int i = 0; i < languageRows.length; i++) {
             if (languageRows[i] != null) items.add(UItem.asCustom(ID_LANGUAGE + i, languageRows[i]));
         }
-        final boolean beta = BuildVars.DEBUG_VERSION || BuildVars.isBetaApp();
+        final boolean beta = BuildVars.DEBUG_VERSION;
         deleteShown = showDelete();
         if (languageRows.length > 0 && languageRows[languageRows.length - 1] != null) languageRows[languageRows.length - 1].setDivider(deleteShown || beta);
         if (deleteShown) items.add(UItem.asButton(ID_DELETE, LocaleController.getString(R.string.SpeechToTextDeleteModels)).red());
@@ -370,7 +370,7 @@ public class SpeechSettingsActivity extends UniversalFragment {
         items.add(UItem.asRadio(ID_TRANSCRIBE_CLOUD, cloud).setChecked(!local));
         adapter.whiteSectionEnd();
         items.add(UItem.asShadow(LocaleController.getString(R.string.SpeechToTextTranscriptionInfo)));
-        if (BuildVars.DEBUG_VERSION || BuildVars.isBetaApp()) {
+        if (BuildVars.DEBUG_VERSION) {
             items.add(UItem.asCheck(ID_SHOW_DETECTED, "Show Detected Languages").setChecked(DictationAsr.isShowDetected())); // debugging: not translated
             items.add(UItem.asShadow(null));
         }

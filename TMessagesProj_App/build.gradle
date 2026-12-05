@@ -95,6 +95,11 @@ android {
             debuggable false
             jniDebuggable false
             signingConfig signingConfigs.release
+            // -PAPP_ID_SUFFIX=.beta: a release build (name "Telegram", no debug UI) under the beta's package
+            // org.telegram.messenger.beta, so it installs as an update over a beta signed with the same key
+            if (project.findProperty("APP_ID_SUFFIX")) {
+                applicationIdSuffix project.findProperty("APP_ID_SUFFIX").toString()
+            }
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true

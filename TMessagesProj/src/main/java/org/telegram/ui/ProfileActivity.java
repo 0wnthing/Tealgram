@@ -5291,10 +5291,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 "Reload app config",
                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
                             "Make Memory Dump",
-                            ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2",
-                            org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe",
-                            org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats",
-                            org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled() ? "Enable Customize Screenshot" : "Disable Customize Screenshot"
+                            BuildVars.DEBUG_VERSION ? ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled() ? "Enable Customize Screenshot" : "Disable Customize Screenshot" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling.isLocallyDisabled() ? "Enable Reply Without Scrolling" : "Disable Reply Without Scrolling" : null
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5603,6 +5604,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 final boolean disable = !org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled();
                                 org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.setLocallyDisabled(disable);
                                 BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Customize Screenshot is off" : "Customize Screenshot is on").show();
+                            } else if (which == 42) {
+                                // Reply Without Scrolling's local switch: read at each send and each bind of a message
+                                final boolean disable = !org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling.isLocallyDisabled();
+                                org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling.setLocallyDisabled(disable);
+                                BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Reply Without Scrolling is off" : "Reply Without Scrolling is on").show();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
