@@ -22121,7 +22121,7 @@ public class ChatActivity extends BaseFragment implements
             if (load_type == 3) {
                 if (loadingFromOldPosition) {
                     if (!chatWasReset) {
-                        unread_to_load = (Integer) args[6];
+                        unread_to_load = currentUnreadToLoad((Integer) args[6]);
                         if (unread_to_load != 0) {
                             createUnreadMessageAfterId = fnid;
                         }
@@ -22143,7 +22143,7 @@ public class ChatActivity extends BaseFragment implements
                     first_unread_id = fnid;
                 }
                 if (!chatWasReset) {
-                    unread_to_load = (Integer) args[6];
+                    unread_to_load = currentUnreadToLoad((Integer) args[6]);
                 }
             }
         } else if (!chatWasReset && startLoadFromMessageId != 0 && (load_type == 3 || load_type == 4)) {
@@ -35803,6 +35803,24 @@ public class ChatActivity extends BaseFragment implements
     }
 
     // endregion
+
+    /**
+     * The unread count a load of this chat reports, unless the chat has been read since: the count comes from the
+     * storage, which can still hold the count from before the messages were read here, while the dialog in memory is
+     * updated at once ({@code MessagesController.markDialogAsRead}). Without this, jumping up to a reply's quote in a
+     * chat just read showed the old count on the "scroll down" button (and an "Unread messages" bar) until the chat came
+     * back to its end.
+     */
+    private int currentUnreadToLoad(int unreadToLoad) {
+        if (unreadToLoad <= 0 || isThreadChat() || chatMode != MODE_DEFAULT) {
+            return unreadToLoad;
+        }
+        final TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+        if (dialog == null) {
+            return unreadToLoad;
+        }
+        return Math.min(unreadToLoad, Math.max(0, dialog.unread_count));
+    }
 
     private void processSelectedOption(int option) {
         if (selectedObject == null || getParentActivity() == null) {
