@@ -199,6 +199,11 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
     }
 
     public void updateTopic() {
+        updateTopic(getNextUnreadTopic(-currentDialog));
+    }
+
+    /** The capsule shows {@code topic} (null: the "no unread topics" stub). Swipe to Unread Chats passes its own first. */
+    public void updateTopic(TLRPC.TL_forumTopic topic) {
         if (swipeToUnread) {
             swipeToUnread = false;
             lastWidth = 0;
@@ -209,7 +214,6 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
         nextDialogId = 0;
         imageReceiver.clearImage();
 
-        TLRPC.TL_forumTopic topic = getNextUnreadTopic(-currentDialog);
         if (topic != null) {
             emptyStub = false;
             nextTopic = topic;

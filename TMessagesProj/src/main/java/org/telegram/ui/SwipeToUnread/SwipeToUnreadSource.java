@@ -69,6 +69,18 @@ public final class SwipeToUnreadSource {
         return result;
     }
 
+    private static boolean hasSpoiler(TLRPC.Message message) {
+        if (message == null || message.entities == null) {
+            return false;
+        }
+        for (int i = 0; i < message.entities.size(); i++) {
+            if (message.entities.get(i) instanceof TLRPC.TL_messageEntitySpoiler) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int topicDate(TLRPC.TL_forumTopic topic) {
         if (topic == null) {
             return 0;
@@ -94,7 +106,7 @@ public final class SwipeToUnreadSource {
                 continue;
             }
             final boolean muted = controller.isDialogMuted(currentDialogId, topic.id);
-            final String text = topic.topMessage != null && !TextUtils.isEmpty(topic.topMessage.message) ? topic.topMessage.message : null;
+            final String text = topic.topMessage != null && !TextUtils.isEmpty(topic.topMessage.message) && !hasSpoiler(topic.topMessage) ? topic.topMessage.message : null;
             out.add(new SwipeToUnreadCandidate(currentDialogId, topic, null, chat, null, topic.unread_count, false, muted, topic.title, topic.title, text));
         }
     }
@@ -157,8 +169,10 @@ public final class SwipeToUnreadSource {
         final String title = user != null ? UserObject.getUserName(user) : chat.title;
         final String shortTitle = user != null ? UserObject.getFirstName(user) : chat.title;
         CharSequence snippet = null;
-        final ArrayList<MessageObject> messages = controller.dialogMessage.get(id);
-        if (messages != null && !messages.isEmpty() && messages.get(0) != null) {
+        final ArrayList<MessageObject> messages = encryptedChat != null ? null : controller.dialogMessage.get(id);
+        // secret chats: no message text, only the count (as the card says). A text under a spoiler is not shown either:
+        // the list draws it as plain text, with nothing to hide it
+        if (messages != null && !messages.isEmpty() && messages.get(0) != null && !hasSpoiler(messages.get(0).messageOwner)) {
             snippet = messages.get(0).messageText;
         }
         final boolean muted = controller.isDialogMuted(id, 0);

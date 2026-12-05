@@ -148,6 +148,37 @@ final class SwipeToUnreadPreview {
         }
 
         @Override
+        protected boolean isOffscreenPreview() {
+            return true;
+        }
+
+        @Override
+        public void onFragmentDestroy() {
+            super.onFragmentDestroy();
+            // MessagesController keeps one entry per open chat id, not a count: this preview's teardown just removed the
+            // entry of any other screen of the same chat. That is the chat opened from this very card (it is created
+            // while the preview still lives, and the preview goes when the chat under the panel goes), or the same
+            // chat further down the stack. Without the entry that chat gets no mention-count updates and its new
+            // messages come without a prebuilt layout. Put it back for them.
+            try {
+                if (getParentLayout() == null || getParentLayout().getFragmentStack() == null) {
+                    return;
+                }
+                for (BaseFragment other : getParentLayout().getFragmentStack()) {
+                    if (other != this && other instanceof ChatActivity && !other.isFinished && !(other instanceof PreviewChat)) {
+                        final ChatActivity chat = (ChatActivity) other;
+                        if (chat.getDialogId() == getDialogId() && chat.getChatMode() == MODE_DEFAULT && (!chat.isThreadChat() || chat.isTopic)) {
+                            getMessagesController().setLastCreatedDialogId(getDialogId(), false, true);
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        @Override
         public boolean finishFragment(boolean animated) {
             // the chat was deleted, left or blocked while previewed: never close the chat under the panel
             wantsClose();

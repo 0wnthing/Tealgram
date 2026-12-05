@@ -75,6 +75,16 @@ final class SwipeToUnreadRowView extends View {
     private final TextPaint namePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint namePill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    // nothing is allocated per frame while the row moves: badge texts are made once, the list icon's filter and the
+    // ellipsized name only when their input changes
+    private final String[] badgeTexts;
+    private final String listBadgeText;
+    private PorterDuffColorFilter listIconFilter;
+    private int listIconColor;
+    private int nameCacheIndex = -1;
+    private float nameCacheWidth = -1;
+    private CharSequence nameCacheText;
+    private float nameCacheTextWidth;
 
     private float position;
     private int selected;
@@ -109,6 +119,12 @@ final class SwipeToUnreadRowView extends View {
             }
             images[i] = image;
         }
+        badgeTexts = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            final int count = candidates.get(i).unreadCount;
+            badgeTexts[i] = count > 0 ? (count > 999 ? "999+" : String.valueOf(count)) : "";
+        }
+        listBadgeText = String.valueOf(candidates.size());
 
         final Drawable icon = ContextCompat.getDrawable(context, R.drawable.msg_list);
         listIcon = icon == null ? null : icon.mutate();
@@ -238,12 +254,17 @@ final class SwipeToUnreadRowView extends View {
         if (candidate == null) {
             if (listIcon != null) {
                 final int iconSize = (int) (AndroidUtilities.dp(26) * scale);
-                listIcon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), PorterDuff.Mode.SRC_IN));
+                final int iconColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+                if (listIconFilter == null || listIconColor != iconColor) {
+                    listIconColor = iconColor;
+                    listIconFilter = new PorterDuffColorFilter(iconColor, PorterDuff.Mode.SRC_IN);
+                    listIcon.setColorFilter(listIconFilter);
+                }
                 listIcon.setAlpha((int) (255 * alpha));
                 listIcon.setBounds((int) (x - iconSize / 2f), (int) (y - iconSize / 2f), (int) (x + iconSize / 2f), (int) (y + iconSize / 2f));
                 listIcon.draw(canvas);
             }
-            drawBadge(canvas, x, y, size, alpha, String.valueOf(candidates.size()), false);
+            drawBadge(canvas, x, y, size, alpha, listBadgeText, false);
             return;
         }
         final ImageReceiver image = images[index - (hasList ? 1 : 0)];
@@ -254,8 +275,7 @@ final class SwipeToUnreadRowView extends View {
         image.setAlpha(alpha);
         image.draw(canvas);
         image.setAlpha(1f);
-        final String text = candidate.unreadCount > 0 ? (candidate.unreadCount > 999 ? "999+" : String.valueOf(candidate.unreadCount)) : "";
-        drawBadge(canvas, x, y, size, alpha, text, candidate.muted);
+        drawBadge(canvas, x, y, size, alpha, badgeTexts[index - (hasList ? 1 : 0)], candidate.muted);
     }
 
     private void drawBadge(Canvas canvas, float x, float y, float size, float alpha, String text, boolean muted) {
@@ -293,8 +313,14 @@ final class SwipeToUnreadRowView extends View {
         final SwipeToUnreadCandidate candidate = candidateAt(index);
         final String name = candidate == null ? LocaleController.getString(R.string.SwipeToUnreadAll) : candidate.shortTitle;
         final float maxWidth = getWidth() - AndroidUtilities.dp(64);
-        final CharSequence text = TextUtils.ellipsize(name, namePaint, maxWidth, TextUtils.TruncateAt.END);
-        final float width = namePaint.measureText(text, 0, text.length());
+        if (nameCacheIndex != index || nameCacheWidth != maxWidth || nameCacheText == null) {
+            nameCacheIndex = index;
+            nameCacheWidth = maxWidth;
+            nameCacheText = TextUtils.ellipsize(name, namePaint, Math.max(0, maxWidth), TextUtils.TruncateAt.END);
+            nameCacheTextWidth = namePaint.measureText(nameCacheText, 0, nameCacheText.length());
+        }
+        final CharSequence text = nameCacheText;
+        final float width = nameCacheTextWidth;
         final float h = AndroidUtilities.dp(24);
         // fades while the row moves between two chats
         final float settled = 1f - Math.min(1f, Math.abs(position - index) * 2.5f);

@@ -181,7 +181,8 @@ public class ChatActivityMessageMetricsView extends View implements ViewTreeObse
         ticking = false;
         // Not under the search results list, nor slid aside by the hashtag search's pager (or not yet slid in), nor a
         // post from News before its scroll to its top.
-        boolean visible = FeedReports.isVisible(chat), active = visible && !chat.isSearchListShown() && FeedReports.isHalfOnScreen(list) && !chat.isNewsPreviewPending();
+        // Nor under the Swipe to Unread Chats panel, which covers the posts with other chats' previews.
+        boolean visible = FeedReports.isVisible(chat), active = visible && !chat.isSearchListShown() && !chat.isSwipeToUnreadShowing() && FeedReports.isHalfOnScreen(list) && !chat.isNewsPreviewPending();
         MediaController player = MediaController.getInstance();
         if (timed.event == null) playing = null;
         timed.tick(visible, visible, playing != null ? player.isPlayingMessage(playing) && !player.isMessagePaused()
