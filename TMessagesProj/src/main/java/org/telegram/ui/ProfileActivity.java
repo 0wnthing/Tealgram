@@ -4802,7 +4802,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
                             "Make Memory Dump",
                             ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2",
-                            org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe"
+                            org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe",
+                            org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats"
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5101,6 +5102,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 final boolean disable = !org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled();
                                 org.telegram.ui.MultiActionSwipe.MultiActionSwipe.setLocallyDisabled(disable);
                                 BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Multi-Action Swipe is off" : "Multi-Action Swipe is on").show();
+                            } else if (which == 40) {
+                                // Swipe to Unread Chats' local switch: read at the start of every pull
+                                final boolean disable = !org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled();
+                                org.telegram.ui.SwipeToUnread.SwipeToUnread.setLocallyDisabled(disable);
+                                BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Swipe to Unread Chats is off" : "Swipe to Unread Chats is on").show();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
