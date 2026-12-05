@@ -852,6 +852,8 @@ public class ChatActivity extends BaseFragment implements
     private int editingMessageObjectReqId;
     public MessageObject editingMessageObject;
     private boolean paused = true;
+    /** The "joined Telegram" message a preview showed and did not read. */
+    private MessageObject previewUnreadSignUp;
     private boolean pausedOnLastMessage;
     private boolean wasPaused;
     boolean firstOpen = true;
@@ -21952,7 +21954,13 @@ public class ChatActivity extends BaseFragment implements
 
             resumeDelayedFragmentAnimation();
             MessageObject messageObject = messArr.get(0);
-            getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            if (inPreviewMode) {
+                // a preview (the chat list's long press, Swipe to Unread Chats) reads nothing: the "joined Telegram"
+                // message is read when the preview is expanded into the chat (setInPreviewMode)
+                previewUnreadSignUp = messageObject;
+            } else {
+                getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            }
             AndroidUtilities.cancelRunOnUIThread(fragmentTransitionRunnable);
             fragmentTransitionRunnable.run();
             return;
@@ -31275,6 +31283,11 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void setInPreviewMode(boolean value) {
         super.setInPreviewMode(value);
+        if (!value && previewUnreadSignUp != null) {
+            final MessageObject signUp = previewUnreadSignUp;
+            previewUnreadSignUp = null;
+            getMessagesController().markDialogAsRead(dialog_id, signUp.getId(), signUp.getId(), signUp.messageOwner.date, false, 0, 0, true, 0);
+        }
         if (currentUser != null && audioCallIconItem != null) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(currentUser.id);
             if (userFull != null && userFull.phone_calls_available) {
@@ -35129,6 +35142,19 @@ public class ChatActivity extends BaseFragment implements
      */
     protected boolean isOffscreenPreview() {
         return false;
+    }
+
+    /** Swipe to Unread Chats: whether a point in window coordinates is on the visible page-down button. */
+    public boolean isPageDownButtonUnder(float windowX, float windowY) {
+        if (sideControlsButtonsLayout == null || !sideControlsButtonsLayout.isButtonVisible(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN)) {
+            return false;
+        }
+        final int[] pos = new int[2];
+        if (!sideControlsButtonsLayout.getButtonLocationInWindow(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, pos)) {
+            return false;
+        }
+        // the hit area the chat list's preview uses for the same button
+        return windowX >= pos[0] && windowX <= pos[0] + dp(56) && windowY >= pos[1] && windowY <= pos[1] + dp(61);
     }
 
     /** The panel of unread chats is over this chat (it covers the messages). */

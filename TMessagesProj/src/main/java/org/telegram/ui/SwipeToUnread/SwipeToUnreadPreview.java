@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.view.View;
 
 import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
@@ -28,8 +29,10 @@ import java.util.ArrayList;
  * <p>
  * Unlike the chat list's preview it is never resumed: a resumed chat registers itself as the open chat for
  * notifications, the raise-to-ear sensor and the bulletins, and saves its draft when paused, all of which belong to the
- * chat the panel sits on. Not resumed, it also reads nothing: messages are marked as read only by a resumed chat that is
- * not in preview mode, and reactions and poll votes only after its open animation, which it never has. It cannot open
+ * chat the panel sits on. Not resumed, it also reads nothing, however far it is scrolled: messages are marked as read
+ * only by a resumed chat that is not in preview mode, mentions only out of preview mode, and reactions and poll votes
+ * only after an open animation, which it never has. The panel lets its list scroll and its page-down button work, but
+ * no other press reaches it (a tap opens the chat), so nothing in it is played, voted on or opened. It cannot open
  * screens, show dialogs or close the chat under it either: those calls end the panel instead.
  */
 final class SwipeToUnreadPreview {
@@ -48,6 +51,23 @@ final class SwipeToUnreadPreview {
     View getView() {
         return view;
     }
+
+    /** The chat's list is being dragged or flung. */
+    boolean isScrolling() {
+        final RecyclerView list = destroyed ? null : fragment.getChatListView();
+        return list != null && list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE;
+    }
+
+    /** Whether a point of {@code parent} is on the chat's page-down button (shown once the chat is scrolled up). */
+    boolean isPageDownButtonAt(View parent, float x, float y) {
+        if (destroyed) {
+            return false;
+        }
+        parent.getLocationInWindow(location);
+        return fragment.isPageDownButtonUnder(location[0] + x, location[1] + y);
+    }
+
+    private final int[] location = new int[2];
 
     /** Builds the preview (≈50–150 ms on the main thread: call it when nothing moves), or null if the chat can't be shown. */
     @Nullable

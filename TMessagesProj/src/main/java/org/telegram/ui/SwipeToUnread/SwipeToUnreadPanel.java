@@ -100,6 +100,12 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     private float downX, downY;
     private boolean downInCard;
     private boolean cardDragging;
+    /** The finger went down on the selected card's live preview (and has not turned into the card's drag). */
+    private boolean previewTouch;
+    private boolean previewTouchMoved;
+    /** That finger stopped the preview's fling: lifting it is no tap. */
+    private boolean previewTouchStoppedScroll;
+    private boolean previewTouchOnPageDown;
     private float cardOffset;
     private int peekIndex = -1;
     private ValueAnimator flipAnimator;
@@ -376,18 +382,110 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
             // appearing: the pulling finger belongs to the list; later (closing, opening) nothing reaches the chat
             return pinned || closing || opening;
         }
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            previewTouch = false;
+            previewTouchMoved = false;
+        }
+        if (previewTouch && !cardDragging) {
+            // a touch on the live preview: the chat's list scrolls under it (and its page-down button works, as in the
+            // chat list's long-press preview), but no message is ever pressed: a tap opens the chat instead
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(ev.getX() - downX) > touchSlop || Math.abs(ev.getY() - downY) > touchSlop) {
+                        previewTouchMoved = true;
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    previewTouchMoved = true;
+                    break;
+                case MotionEvent.ACTION_UP: {
+                    final boolean tap = !previewTouchMoved && !previewTouchStoppedScroll && ev.getEventTime() - ev.getDownTime() < ViewConfiguration.getLongPressTimeout();
+                    final boolean listDragging = previewTouchMoved && current.preview != null && current.preview.isScrolling();
+                    recycleVelocityTracker();
+                    if (listDragging || previewTouchOnPageDown && tap) {
+                        // a scroll: the list has taken the finger and gets the lift for its fling (no message saw it);
+                        // or a tap on the page-down button. previewTouch still set: the card lets the lift through.
+                        final boolean r = super.dispatchTouchEvent(ev);
+                        previewTouch = false;
+                        schedulePrepare(150);
+                        return r;
+                    }
+                    final MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                    previewTouch = false;
+                    if (tap) {
+                        openSelected();
+                    }
+                    schedulePrepare(150);
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    recycleVelocityTracker();
+                    final boolean r = super.dispatchTouchEvent(ev);
+                    previewTouch = false;
+                    schedulePrepare(150);
+                    return r;
+                }
+            }
+        }
         return super.dispatchTouchEvent(ev);
+    }
+
+    private void recycleVelocityTracker() {
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
     }
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            final boolean inRow = ev.getY() >= row.getTop();
-            final boolean inList = isInCard(ev.getX(), ev.getY()) && current.isList();
-            if (inRow || inList) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                final boolean inRow = ev.getY() >= row.getTop();
+                final boolean inCard = isInCard(ev.getX(), ev.getY());
+                if (inRow || inCard && current.isList()) {
+                    return false;
+                }
+                if (inCard && current.preview != null && flipAnimator == null) {
+                    // the live preview gets the finger until it turns into a sideways drag of the card
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    downInCard = true;
+                    cardDragging = false;
+                    previewTouch = true;
+                    previewTouchStoppedScroll = current.preview.isScrolling();
+                    previewTouchOnPageDown = current.preview.isPageDownButtonAt(this, ev.getX(), ev.getY());
+                    if (velocityTracker == null) {
+                        velocityTracker = VelocityTracker.obtain();
+                    }
+                    velocityTracker.clear();
+                    velocityTracker.addMovement(ev);
+                    cancelPrepare();
+                    return false;
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (!previewTouch || cardDragging) {
+                    return false;
+                }
+                if (velocityTracker != null) {
+                    velocityTracker.addMovement(ev);
+                }
+                final float dx = ev.getX() - downX;
+                if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(ev.getY() - downY)) {
+                    // sideways: the card's drag, as on a static card (the list sees a cancel)
+                    cardDragging = true;
+                    previewTouch = false;
+                    downX = ev.getX();
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
                 return false;
             }
-            return true;
         }
         return false;
     }
@@ -652,7 +750,8 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     }
 
     private boolean isBusy() {
-        return appearAnimator != null || flipAnimator != null || cardDragging || row.isTracking() || current.getAlpha() < 1f;
+        return appearAnimator != null || flipAnimator != null || cardDragging || previewTouch || row.isTracking() || current.getAlpha() < 1f
+            || current.preview != null && current.preview.isScrolling();
     }
 
     /** One preview per step, when nothing moves: the selected chat's, then the next and the previous chat's. */
@@ -845,8 +944,8 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            // a live preview never gets touches; the list does
-            return !isList();
+            // the list and a live preview get touches (the panel keeps a preview's taps); the static card does not
+            return !isList() && (preview == null || !previewTouch && !cardDragging);
         }
     }
 }
