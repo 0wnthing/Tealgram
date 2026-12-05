@@ -1375,7 +1375,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private Theme.ResourcesProvider pageCellsResourcesProvider;
     private final Paint pageCellsDividerPaint = new Paint();
     private SparseIntArray pageCellsColorRoles;
-    private static final int CELL_ROLE_CARD = 1, CELL_ROLE_VALUE = 2, CELL_ROLE_LABEL = 3, CELL_ROLE_SEPARATOR = 4;
+    private static final int CELL_ROLE_CARD = 1, CELL_ROLE_VALUE = 2, CELL_ROLE_LABEL = 3, CELL_ROLE_SEPARATOR = 4, CELL_ROLE_RAISED = 5;
 
     private final Runnable updateCellsColors = () -> {
         cellsColorsUpdatePosted = false;
@@ -1521,6 +1521,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 roles.put(k, CELL_ROLE_LABEL);
             }
             roles.put(Theme.key_divider, CELL_ROLE_SEPARATOR);
+            // the media's month headers, a link's placeholder without a preview
+            roles.put(Theme.key_graySection, CELL_ROLE_CARD);
+            roles.put(Theme.key_graySectionText, CELL_ROLE_LABEL);
+            roles.put(Theme.key_sharedMedia_linkPlaceholder, CELL_ROLE_RAISED);
+            roles.put(Theme.key_sharedMedia_linkPlaceholderText, CELL_ROLE_VALUE);
+            // the popups of the rows and of the buttons (mute), as the cards
+            roles.put(Theme.key_actionBarDefaultSubmenuBackground, CELL_ROLE_CARD);
+            roles.put(Theme.key_actionBarDefaultSubmenuItem, CELL_ROLE_VALUE);
+            roles.put(Theme.key_actionBarDefaultSubmenuItemIcon, CELL_ROLE_VALUE);
+            roles.put(Theme.key_actionBarDefaultSubmenuSeparator, CELL_ROLE_SEPARATOR);
             // the latest post of the linked channel (its row is a chat's)
             for (int k : new int[]{
                     Theme.key_chats_name, Theme.key_chats_secretName, Theme.key_chats_nameArchived, Theme.key_chats_nameMessage,
@@ -1549,6 +1559,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return ColorUtils.blendARGB(color, style.value, progress);
             case CELL_ROLE_LABEL:
                 return ColorUtils.blendARGB(color, style.label, progress);
+            case CELL_ROLE_RAISED:
+                // a little off the card, so it reads as a box on it
+                return ColorUtils.blendARGB(ColorUtils.setAlphaComponent(color, 0xFF), ColorUtils.blendARGB(style.card, style.darkText ? Color.BLACK : Color.WHITE, 0.14f), progress);
             default:
                 return ColorUtils.blendARGB(color, style.separator, progress);
         }
@@ -4507,7 +4520,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     case ProfileActionsView.KEY_EDIT_USERNAME:
                         TLRPC.User user = getUserConfig().getCurrentUser();
                         if (user == null) return;
-                        ItemOptions itemOptions = ItemOptions.makeOptions(this, actionsView);
+                        ItemOptions itemOptions = makeRowOptions(actionsView);
                         itemOptions.setLongPressSelectionEnabled(false);
                         itemOptions.setGravity(Gravity.LEFT);
                         itemOptions.add(R.drawable.msg_qrcode, getString(R.string.QrCode), () -> {
@@ -7437,6 +7450,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateNotifications(true);
             return;
         }
+        // Profile v2: in the cards' colors on a colored page, see getCellsResourcesProvider
         ChatNotificationsPopupWrapper chatNotificationsPopupWrapper = new ChatNotificationsPopupWrapper(getContext(), currentAccount, null, true, true, new ChatNotificationsPopupWrapper.Callback() {
             @Override
             public void toggleSound() {
@@ -7496,7 +7510,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 notifySettings.setExceptions(notificationsExceptionTopics);
                 presentFragment(notifySettings);
             }
-        }, getResourceProvider());
+        }, getCellsResourcesProvider());
         chatNotificationsPopupWrapper.update(did, topicId, notificationsExceptionTopics);
         if (AndroidUtilities.isTablet()) {
             final View v = parentLayout.getView();
@@ -8784,8 +8798,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         final int background = getBaseSimpleGlass().getBackgroundSourceColor();
         final float progress = topView.getPageColorProgress();
-        // the page's gradient at the top of the screen: between its centre (at the photo) and its edge
-        final int pageTop = ColorUtils.blendARGB(topView.color2, topView.color1, 0.4f);
+        // the page under the glass: its edge colour (the gradient's centre is at the photo, off the screen by then)
+        final int pageTop = topView.color1;
         final int color = progress > 0f ? ColorUtils.blendARGB(background, pageTop | 0xFF000000, progress) : background;
         if (headerFadeColor.getColor() != color) {
             headerFadeColor.setColor(color);
