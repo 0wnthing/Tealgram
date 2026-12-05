@@ -275,6 +275,7 @@ import org.telegram.ui.Components.ProfileMusicView;
 import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
 import org.telegram.ui.ProfileV2.ProfileCardStyle;
 import org.telegram.utils.glass.source.GlassSourceColor;
+import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.ui.ProfileV2.ProfileV2;
 import org.telegram.ui.ProfileV2.ProfileMusicDance;
 import org.telegram.ui.ProfileV2.ProfileGiftGlints;
@@ -8806,6 +8807,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     /** The overlay of the header's blurs: the screen's background, or a colored page's top color as far as it shows. */
     private GlassSourceColor headerFadeColor;
 
+    private static void updateFadeOverlay(View view) {
+        if (view == null) {
+            return;
+        }
+        if (view.getBackground() instanceof GlassFadeBlurredDrawable) {
+            ((GlassFadeBlurredDrawable) view.getBackground()).updateColors();
+        }
+        view.invalidate();
+    }
+
     private void updateHeaderFadeColor() {
         if (headerFadeColor == null || topView == null) {
             return;
@@ -8820,12 +8831,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (sharedMediaLayout != null) {
                 sharedMediaLayout.updateTabsGlassColors();
             }
-            if (headerFadeView != null) {
-                headerFadeView.invalidate();
-            }
-            if (headerBlurView != null) {
-                headerBlurView.invalidate();
-            }
+            // the fade drawables keep their overlay's color from their source until told: the theme's background (black
+            // in a dark theme) over the colored page otherwise
+            updateFadeOverlay(headerFadeView);
+            updateFadeOverlay(headerBlurView);
         }
     }
 
