@@ -1784,10 +1784,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (fading) {
                 canvas.saveLayerAlpha(0, 0, getMeasuredWidth(), y1, (int) (0xFF * (1f - headerBlurFactor)));
             }
+            // drives the color's animation, also while the header is gone (the media on the screen): the page has it too
+            final float progressToGradient = gradientProgress();
             if (y1 != 0) {
                 paint.setColor(currentColor);
                 updateBackgroundPaint();
-                final float progressToGradient = gradientProgress();
                 if (progressToGradient < 1) {
                     canvas.drawRect(0, 0, getMeasuredWidth(), y1, paint);
                 }
@@ -1866,14 +1867,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         /**
          * Profile v2: a colored profile's backdrop is the whole screen's (iOS's {@code ProfileColorExtent.page}): the header's
          * gradient and the night club's light go on under the rows and the media, which keep their cards. 0 without a
-         * color; it goes as the media take the screen (their header is the glass of the simple screens, on the page's
-         * background) and as the gradient goes.
+         * color; it stays over the media and goes as the gradient goes.
          */
         float getPageColorProgress() {
             if (!isProfileV2 || !hasColorById && hasColorAnimated.get() <= 0f) {
                 return 0f;
             }
-            return gradientProgress();
+            // the animated value as last drawn: setting it here would invalidate this view, which asks for it again
+            // (invalidate → updateCellsColorProgress → here), endlessly while the color comes or goes
+            return (playProfileAnimation == 0 ? 1f : avatarAnimationProgress) * hasColorAnimated.get();
         }
 
         /** The cards' style over this page's color (iOS's {@code ProfileCardStyle}): from the gradient's edge, which the cards lie on. */
