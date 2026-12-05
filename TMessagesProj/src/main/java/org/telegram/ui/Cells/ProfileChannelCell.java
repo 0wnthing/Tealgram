@@ -54,9 +54,14 @@ public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
     public final DialogCell dialogCell;
 
     public ProfileChannelCell(BaseFragment fragment) {
+        this(fragment, fragment.getResourceProvider());
+    }
+
+    /** {@code resourcesProvider}: the colors of the cell's texts, its header's and its post's (e.g. a colored profile's card). */
+    public ProfileChannelCell(BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         super(fragment.getContext());
         final Context context = fragment.getContext();
-        this.resourcesProvider = fragment.getResourceProvider();
+        this.resourcesProvider = resourcesProvider;
 
         LinearLayout headerLayout = new LinearLayout(context);
         headerLayout.setOrientation(LinearLayout.HORIZONTAL);

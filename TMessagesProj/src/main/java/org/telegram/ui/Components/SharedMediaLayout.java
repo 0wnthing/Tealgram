@@ -516,6 +516,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
 
         /** The opaque background of a fullscreen page whose list has no sections to draw it. */
         private boolean drawPageBackground;
+        /** The host's backdrop instead of the background color, see SharedMediaLayout#setPagesBackdrop. */
+        @Nullable
+        private RecyclerListView.SectionsBackdrop backdrop;
         private final Paint backgroundPaint = new Paint();
         private Theme.ResourcesProvider resourcesProvider;
 
@@ -577,8 +580,13 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 wallpaper.draw(canvas);
                 canvas.restore();
             } else if (drawPageBackground) {
-                backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
-                canvas.drawRect(-side, top, getWidth() + side, bottom, backgroundPaint);
+                if (backdrop != null && backdrop.isActive()) {
+                    // the host's backdrop, e.g. a colored profile's (its sections over it, see setPagesBackdrop)
+                    backdrop.draw(this, canvas, null, -side, top, getWidth() + side, bottom);
+                } else {
+                    backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+                    canvas.drawRect(-side, top, getWidth() + side, bottom, backgroundPaint);
+                }
             }
         }
 
@@ -3543,7 +3551,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 setVisibleHeight(lastVisibleHeight);
             });
 
-            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip, glassColors);
+            BlurredBackgroundDrawable filterTabsViewBackground = tabsGlassBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip, glassColors);
             filterTabsViewBackground.setRadius(dp(18));
             filterTabsViewBackground.setPadding(dp(6.666f));
             scrollSlidingTextTabStrip.setPadding(0, dp(7), 0, dp(7));
@@ -9759,7 +9767,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            DialogCell cell = new DialogCell(null, mContext, false, true) {
+            DialogCell cell = new DialogCell(null, mContext, false, true, UserConfig.selectedAccount, resourcesProvider) {
                 @Override
                 public boolean isForumCell() {
                     return false;
@@ -9993,7 +10001,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            DialogCell cell = new DialogCell(null, mContext, false, true) {
+            DialogCell cell = new DialogCell(null, mContext, false, true, UserConfig.selectedAccount, resourcesProvider) {
                 @Override
                 public boolean isForumCell() {
                     return false;
@@ -10104,7 +10112,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 });
                 view = cell;
             } else {
-                view = new ProfileSearchCell(mContext, resourcesProvider);
+                view = new ProfileSearchCell(mContext, resourcesProvider).useCustomPaints();
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return new RecyclerListView.Holder(view);
@@ -10394,7 +10402,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             View view;
             switch (viewType) {
                 case VIEW_TYPE_GROUP:
-                    view = new ProfileSearchCell(mContext, resourcesProvider);
+                    view = new ProfileSearchCell(mContext, resourcesProvider).useCustomPaints();
                     break;
                 case VIEW_TYPE_GROUP_CREATE:
                     ManageChatTextCell createCell = new ManageChatTextCell(mContext);
@@ -12012,6 +12020,62 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             }
             if (listView != null && listView.getVisibility() == VISIBLE) {
                 Blur3Utils.captureRelativeParent(listView, canvas, position, listView, root);
+            }
+        }
+    }
+
+    @Nullable
+    private RecyclerListView.SectionsBackdrop pagesBackdrop;
+
+    /**
+     * The host's backdrop under the pages, instead of their background color while it is active (a colored profile's
+     * gradient): the fullscreen pages' own background and the corners of their sections. The wallpapers stay.
+     */
+    public void setPagesBackdrop(@Nullable RecyclerListView.SectionsBackdrop backdrop) {
+        pagesBackdrop = backdrop;
+        for (MediaPage page : mediaPages) {
+            if (page != null) {
+                page.backdrop = backdrop;
+                page.listView.setSectionsBackdrop(backdrop);
+                page.invalidate();
+            }
+        }
+    }
+
+    /** The glass of the tabs, when the layout has it. */
+    @Nullable
+    private BlurredBackgroundDrawable tabsGlassBackground;
+
+    /** The colors of the tabs' glass: a host's (e.g. tinted by a colored profile) instead of the theme's; null when it has none. */
+    @Nullable
+    public org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider getTabsGlassColors() {
+        return tabsGlassBackground != null ? tabsGlassBackground.getColorProvider() : null;
+    }
+
+    public void setTabsGlassColors(org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider colors) {
+        if (tabsGlassBackground != null) {
+            tabsGlassBackground.setColorProvider(colors);
+            scrollSlidingTextTabStrip.invalidate();
+        }
+    }
+
+    /** The colors of the tabs' glass changed: they are read again. */
+    public void updateTabsGlassColors() {
+        if (tabsGlassBackground != null) {
+            tabsGlassBackground.updateColors();
+            scrollSlidingTextTabStrip.invalidate();
+        }
+    }
+
+    /** The backdrop changed (it came, it went, it moved): the pages draw it again. */
+    public void invalidatePagesBackdrop() {
+        if (pagesBackdrop == null) {
+            return;
+        }
+        for (MediaPage page : mediaPages) {
+            if (page != null && page.getVisibility() == VISIBLE) {
+                page.invalidate();
+                page.listView.invalidate();
             }
         }
     }

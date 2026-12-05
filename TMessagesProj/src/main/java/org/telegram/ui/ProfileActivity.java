@@ -87,6 +87,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.AccelerateInterpolator;
@@ -272,6 +273,8 @@ import org.telegram.ui.Components.ProfileGalleryView;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.ProfileMusicView;
 import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
+import org.telegram.ui.ProfileV2.ProfileCardStyle;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.ProfileV2.ProfileV2;
 import org.telegram.ui.ProfileV2.ProfileMusicDance;
 import org.telegram.ui.ProfileV2.ProfileGiftGlints;
@@ -1293,6 +1296,333 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    /** The header's container: the avatar, the titles, the buttons and the gifts around the avatar. */
+    private abstract static class HeaderContainer extends FrameLayout {
+
+        HeaderContainer(Context context) {
+            super(context);
+        }
+
+        /** Profile v2: what is under the gifts in front of the avatar, for their lens (see ProfileGiftOrbitsView.LensBackdrop). */
+        abstract void drawUnderGiftsFront(Canvas canvas);
+    }
+
+    /**
+     * Profile v2: a colored profile's backdrop around the cards of the lists (the rows' and the media pages') and under the
+     * media pages, drawn in their coordinates from the header's view (the gradient and the club's light are the screen's).
+     */
+    /** The rows' backdrop: their cards take the page's color too (iOS's {@code ProfileCardStyle}), see {@link TopView#getPageCardColor}. */
+    private final RecyclerListView.SectionsBackdrop pageCardsBackdrop = new PageBackdrop(true);
+
+    private class PageBackdrop implements RecyclerListView.SectionsBackdrop {
+
+        private final Path path = new Path();
+        private final boolean tintCards;
+
+        PageBackdrop(boolean tintCards) {
+            this.tintCards = tintCards;
+        }
+
+        @Override
+        public int sectionColor(int color) {
+            return tintCards && topView != null ? topView.getPageCardColor(color) : color;
+        }
+
+        @Override
+        public boolean isActive() {
+            return topView != null && topView.isPageColored();
+        }
+
+        @Override
+        public void draw(View view, Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom) {
+            if (topView == null || fragmentView == null) {
+                return;
+            }
+            // where the view is in the header's view: up through its parents to the screen's
+            float x = 0, y = 0;
+            View v = view;
+            while (v != fragmentView) {
+                x += v.getX();
+                y += v.getY();
+                final ViewParent parent = v.getParent();
+                if (!(parent instanceof View)) {
+                    return;
+                }
+                v = (View) parent;
+                x -= v.getScrollX();
+                y -= v.getScrollY();
+            }
+            x -= topView.getX();
+            y -= topView.getY();
+            canvas.save();
+            canvas.translate(-x, -y);
+            if (shape != null) {
+                path.set(shape);
+                path.offset(x, y);
+            }
+            topView.drawPageBackdrop(canvas, shape != null ? path : null, left + x, top + y, right + x, bottom + y, true);
+            canvas.restore();
+        }
+    }
+
+    /**
+     * Profile v2: how far the rows' cells have taken the colored page's card colors (white values, soft labels, light
+     * separators), in steps: the cells keep their colors, so they are recolored once per step, not on every frame.
+     */
+    private float cellsColorProgress;
+    private boolean cellsColorsUpdatePosted;
+    private ProfileCardStyle cellsCardStyle;
+    private Theme.ResourcesProvider pageCellsResourcesProvider;
+    private final Paint pageCellsDividerPaint = new Paint();
+    private SparseIntArray pageCellsColorRoles;
+    private static final int CELL_ROLE_CARD = 1, CELL_ROLE_VALUE = 2, CELL_ROLE_LABEL = 3, CELL_ROLE_SEPARATOR = 4, CELL_ROLE_RAISED = 5;
+
+    private final Runnable updateCellsColors = () -> {
+        cellsColorsUpdatePosted = false;
+        if (listView == null) {
+            return;
+        }
+        ThemeBind.updateTree(listView, true);
+        if (sharedMediaLayout != null) {
+            // the media's pages and their pools (it is a child of the list only while it is shown in it)
+            ThemeBind.updateTree(sharedMediaLayout, true);
+            sharedMediaLayout.invalidatePagesBackdrop();
+        }
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            final View child = listView.getChildAt(i);
+            if (child instanceof HeaderCell) {
+                // its color is set on bind, see ListAdapter
+                ((HeaderCell) child).setTextColor(dontApplyPeerColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader, pageCellsResourcesProvider), false));
+            }
+            child.invalidate();
+        }
+        listView.invalidate();
+    };
+
+    private void updateCellsColorProgress(float progress) {
+        if (!isProfileV2) {
+            return;
+        }
+        final float level = Math.round(Utilities.clamp01(progress) * 20f) / 20f;
+        // and as the page's color changes (its style is cached by color)
+        final ProfileCardStyle style = level > 0f && topView != null ? topView.getCardStyle() : null;
+        if (level == cellsColorProgress && style == cellsCardStyle) {
+            return;
+        }
+        cellsColorProgress = level;
+        cellsCardStyle = style;
+        if (!cellsColorsUpdatePosted) {
+            cellsColorsUpdatePosted = true;
+            AndroidUtilities.runOnUIThread(updateCellsColors);
+        }
+    }
+
+    /** Profile v2: the provider of the rows' cells: the theme's, mapped to the card style's colors on a colored page. */
+    private Theme.ResourcesProvider getCellsResourcesProvider() {
+        if (!isProfileV2) {
+            return resourcesProvider;
+        }
+        if (pageCellsResourcesProvider == null) {
+            pageCellsResourcesProvider = new Theme.ResourcesProvider() {
+                @Override
+                public int getColor(int key) {
+                    return mapCellColor(key, Theme.getColor(key, resourcesProvider));
+                }
+
+                @Override
+                public int getColorOrDefault(int key) {
+                    return mapCellColor(key, resourcesProvider != null ? resourcesProvider.getColorOrDefault(key) : Theme.getColor(key));
+                }
+
+                @Override
+                public int getCurrentColor(int key) {
+                    return mapCellColor(key, resourcesProvider != null ? resourcesProvider.getCurrentColor(key) : Theme.getColor(key));
+                }
+
+                @Override
+                public void setAnimatedColor(int key, int color) {
+                    if (resourcesProvider != null) {
+                        resourcesProvider.setAnimatedColor(key, color);
+                    }
+                }
+
+                @Override
+                public Drawable getDrawable(String drawableKey) {
+                    return resourcesProvider != null ? resourcesProvider.getDrawable(drawableKey) : null;
+                }
+
+                @Override
+                public Paint getPaint(String paintKey) {
+                    final Paint paint = resourcesProvider != null ? resourcesProvider.getPaint(paintKey) : Theme.getThemePaint(paintKey);
+                    if (cellsColorProgress > 0f && Theme.key_paint_divider.equals(paintKey) && paint != null) {
+                        pageCellsDividerPaint.set(paint);
+                        pageCellsDividerPaint.setColor(mapCellColor(Theme.key_divider, paint.getColor()));
+                        return pageCellsDividerPaint;
+                    }
+                    return paint;
+                }
+
+                @Override
+                public boolean hasGradientService() {
+                    return resourcesProvider != null ? resourcesProvider.hasGradientService() : Theme.hasGradientService();
+                }
+
+                @Override
+                public boolean isDark() {
+                    return resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
+                }
+
+                @Override
+                public void applyServiceShaderMatrix(int w, int h, float translationX, float translationY) {
+                    if (resourcesProvider != null) {
+                        resourcesProvider.applyServiceShaderMatrix(w, h, translationX, translationY);
+                    } else {
+                        Theme.applyServiceShaderMatrix(w, h, translationX, translationY);
+                    }
+                }
+
+                @Override
+                public ColorFilter getAnimatedEmojiColorFilter() {
+                    return resourcesProvider != null ? resourcesProvider.getAnimatedEmojiColorFilter() : Theme.chat_animatedEmojiTextColorFilter;
+                }
+
+                @Override
+                public boolean isCompactMode() {
+                    return Theme.isCompactMode(resourcesProvider);
+                }
+            };
+        }
+        return pageCellsResourcesProvider;
+    }
+
+    /** A theme color of the rows' cells on a colored page: iOS's card colors (the action rows' text, red too, is the value's). */
+    private int mapCellColor(int key, int color) {
+        final float progress = cellsColorProgress;
+        if (progress <= 0f || topView == null) {
+            return color;
+        }
+        if (pageCellsColorRoles == null) {
+            final SparseIntArray roles = new SparseIntArray();
+            roles.put(Theme.key_windowBackgroundWhite, CELL_ROLE_CARD);
+            for (int k : new int[]{
+                    Theme.key_windowBackgroundWhiteBlackText, Theme.key_windowBackgroundWhiteValueText, Theme.key_windowBackgroundWhiteLinkText,
+                    Theme.key_windowBackgroundWhiteBlueHeader, Theme.key_windowBackgroundWhiteBlueText, Theme.key_windowBackgroundWhiteBlueText2,
+                    Theme.key_windowBackgroundWhiteBlueText3, Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText5,
+                    Theme.key_windowBackgroundWhiteBlueText6, Theme.key_windowBackgroundWhiteBlueText7, Theme.key_windowBackgroundWhiteBlueButton,
+                    Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_chat_messageLinkIn, Theme.key_text_RedRegular, Theme.key_text_RedBold
+            }) {
+                roles.put(k, CELL_ROLE_VALUE);
+            }
+            for (int k : new int[]{
+                    Theme.key_windowBackgroundWhiteGrayText, Theme.key_windowBackgroundWhiteGrayText2, Theme.key_windowBackgroundWhiteGrayText3,
+                    Theme.key_windowBackgroundWhiteGrayText4, Theme.key_windowBackgroundWhiteGrayText5, Theme.key_windowBackgroundWhiteGrayText6,
+                    Theme.key_windowBackgroundWhiteGrayText7, Theme.key_windowBackgroundWhiteGrayText8, Theme.key_windowBackgroundWhiteGrayIcon
+            }) {
+                roles.put(k, CELL_ROLE_LABEL);
+            }
+            roles.put(Theme.key_divider, CELL_ROLE_SEPARATOR);
+            // the media's month headers, a link's placeholder without a preview
+            roles.put(Theme.key_graySection, CELL_ROLE_CARD);
+            roles.put(Theme.key_graySectionText, CELL_ROLE_LABEL);
+            roles.put(Theme.key_sharedMedia_linkPlaceholder, CELL_ROLE_RAISED);
+            roles.put(Theme.key_sharedMedia_linkPlaceholderText, CELL_ROLE_VALUE);
+            // the popups of the rows and of the buttons (mute), as the cards
+            roles.put(Theme.key_actionBarDefaultSubmenuBackground, CELL_ROLE_CARD);
+            roles.put(Theme.key_actionBarDefaultSubmenuItem, CELL_ROLE_VALUE);
+            roles.put(Theme.key_actionBarDefaultSubmenuItemIcon, CELL_ROLE_VALUE);
+            roles.put(Theme.key_actionBarDefaultSubmenuSeparator, CELL_ROLE_SEPARATOR);
+            // the latest post of the linked channel (its row is a chat's)
+            for (int k : new int[]{
+                    Theme.key_chats_name, Theme.key_chats_secretName, Theme.key_chats_nameArchived, Theme.key_chats_nameMessage,
+                    Theme.key_chats_nameMessage_threeLines, Theme.key_chats_nameMessageArchived, Theme.key_chats_nameMessageArchived_threeLines,
+                    Theme.key_chats_draft
+            }) {
+                roles.put(k, CELL_ROLE_VALUE);
+            }
+            for (int k : new int[]{
+                    Theme.key_chats_message, Theme.key_chats_message_threeLines, Theme.key_chats_messageArchived,
+                    Theme.key_chats_actionMessage, Theme.key_chats_attachMessage, Theme.key_chats_date
+            }) {
+                roles.put(k, CELL_ROLE_LABEL);
+            }
+            pageCellsColorRoles = roles;
+        }
+        final int role = pageCellsColorRoles.get(key);
+        if (role == 0) {
+            return color;
+        }
+        final ProfileCardStyle style = topView.getCardStyle();
+        switch (role) {
+            case CELL_ROLE_CARD:
+                return ColorUtils.blendARGB(ColorUtils.setAlphaComponent(color, 0xFF), style.card, progress);
+            case CELL_ROLE_VALUE:
+                return ColorUtils.blendARGB(color, style.value, progress);
+            case CELL_ROLE_LABEL:
+                return ColorUtils.blendARGB(color, style.label, progress);
+            case CELL_ROLE_RAISED:
+                // a little off the card, so it reads as a box on it
+                return ColorUtils.blendARGB(ColorUtils.setAlphaComponent(color, 0xFF), ColorUtils.blendARGB(style.card, style.darkText ? Color.BLACK : Color.WHITE, 0.14f), progress);
+            default:
+                return ColorUtils.blendARGB(color, style.separator, progress);
+        }
+    }
+
+    /**
+     * The options of a row (copy, call, open…): on a colored v2 page, in the cards' colors (the card's fill, its texts, a
+     * light selector) instead of the theme's popup, as the row they come out of.
+     */
+    private ItemOptions makeRowOptions(View row) {
+        final ItemOptions o = ItemOptions.makeOptions(this, row);
+        if (isProfileV2 && topView != null && topView.isPageColored() && cellsColorProgress > 0f) {
+            final ProfileCardStyle style = topView.getCardStyle();
+            final float p = cellsColorProgress;
+            final int theme = getThemedColor(Theme.key_actionBarDefaultSubmenuBackground);
+            o.setBackgroundColor(ColorUtils.blendARGB(theme, style.card, p));
+            o.setColors(
+                ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefaultSubmenuItem), style.value, p),
+                ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), style.value, p)
+            );
+            o.setSelectorColor(style.darkText ? 0x14000000 : 0x1FFFFFFF);
+            o.setGapBackgroundColor(ColorUtils.blendARGB(style.card, style.darkText ? Color.BLACK : Color.WHITE, 0.08f));
+        }
+        return o;
+    }
+
+    /** Profile v2: the texts on a colored page's backdrop (under and between the cards) are white, as on the header. */
+    private void applyPageTextColors(View view) {
+        if (!(view instanceof TextInfoPrivacyCell) || listView == null) {
+            return;
+        }
+        final TextInfoPrivacyCell cell = (TextInfoPrivacyCell) view;
+        final boolean colored = topView != null && topView.isPageColored();
+        final Object applied = cell.getTag(R.id.profile_page_text_colored);
+        if (applied == null && !colored || applied != null && (Boolean) applied == colored) {
+            return;
+        }
+        cell.setTag(R.id.profile_page_text_colored, colored);
+        if (colored) {
+            cell.setTextColor(0xB3FFFFFF);
+            cell.getTextView().setLinkTextColor(Color.WHITE);
+            cell.getTextView().setEmojiColor(0xB3FFFFFF);
+        } else {
+            final RecyclerView.ViewHolder holder = listView.getChildViewHolder(cell);
+            final boolean version = holder != null && holder.getItemViewType() == ListAdapter.VIEW_TYPE_VERSION;
+            cell.setTextColorByKey(version ? Theme.key_windowBackgroundWhiteGrayText3 : Theme.key_windowBackgroundWhiteGrayText4);
+            ThemeBind.linkTextColor(cell.getTextView(), Theme.key_windowBackgroundWhiteLinkText, resourcesProvider);
+            cell.getTextView().setEmojiColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText4));
+        }
+    }
+
+    /** Profile v2: the page's texts follow its color as it comes and goes. */
+    private void updatePageTextColors() {
+        if (!isProfileV2 || listView == null) {
+            return;
+        }
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            applyPageTextColors(listView.getChildAt(i));
+        }
+    }
+
     private class TopView extends FrameLayout {
 
         private int currentColor;
@@ -1411,8 +1741,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private void updateBackgroundPaint() {
-            final int color1 = color1Animated.set(this.color1);
-            final int color2 = color2Animated.set(this.color2);
             if (actionsView != null) {
                 actionsView.setActionsColor(btnColor, hasColorById);
             }
@@ -1422,7 +1750,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (buttonsGlass != null) {
                 buttonsGlass.setButtonColor(btnColor, hasColorById);
             }
+            updateBackgroundGradient();
+        }
 
+        private void updateBackgroundGradient() {
+            final int color1 = color1Animated.set(this.color1);
+            final int color2 = color2Animated.set(this.color2);
             int gradientX = getWidth() / 2;
             if (backgroundGradient == null || backgroundGradientColor1 != color1 || backgroundGradientColor2 != color2 || backgroundGradientX != gradientX) {
                 backgroundGradientRadius = dp(96) * 2;
@@ -1451,10 +1784,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (fading) {
                 canvas.saveLayerAlpha(0, 0, getMeasuredWidth(), y1, (int) (0xFF * (1f - headerBlurFactor)));
             }
+            // drives the color's animation, also while the header is gone (the media on the screen): the page has it too
+            final float progressToGradient = gradientProgress();
             if (y1 != 0) {
                 paint.setColor(currentColor);
                 updateBackgroundPaint();
-                final float progressToGradient = (playProfileAnimation == 0 ? 1f : avatarAnimationProgress) * hasColorAnimated.set(hasColorById);
                 if (progressToGradient < 1) {
                     canvas.drawRect(0, 0, getMeasuredWidth(), y1, paint);
                 }
@@ -1507,8 +1841,130 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (mediaTop > y1) {
                     gapPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
                     canvas.drawRect(0, y1, getMeasuredWidth(), Math.min(v, mediaTop), gapPaint);
+                    if (isPageColored()) {
+                        // Profile v2: a colored page's backdrop fades there as the media come
+                        drawPageBackdrop(canvas, null, 0, y1, getMeasuredWidth(), Math.min(v, mediaTop), !capturing);
+                    }
                 }
             }
+            if (capturing && y1 < getMeasuredHeight() && isPageColored()) {
+                // Profile v2: the glass over the rows and the media (their tabs, the header over them) shows a colored page's backdrop
+                drawPageBackdrop(canvas, null, 0, y1, getMeasuredWidth(), getMeasuredHeight(), false);
+            }
+        }
+
+        /** The colored header's gradient, 0…1: it comes in as the profile opens from a chat's avatar, and as a color comes. */
+        private float gradientProgress() {
+            return (playProfileAnimation == 0 ? 1f : avatarAnimationProgress) * hasColorAnimated.set(hasColorById);
+        }
+
+        /** The bottom of the header's backdrop on the screen; the media taking the screen pull it up to the top. */
+        float getHeaderBackdropBottom() {
+            final int height = ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
+            return (int) ((height + extraHeight + searchTransitionOffset) * (1.0f - mediaHeaderAnimationProgress));
+        }
+
+        /**
+         * Profile v2: a colored profile's backdrop is the whole screen's (iOS's {@code ProfileColorExtent.page}): the header's
+         * gradient and the night club's light go on under the rows and the media, which keep their cards. 0 without a
+         * color; it stays over the media and goes as the gradient goes.
+         */
+        float getPageColorProgress() {
+            if (!isProfileV2 || !hasColorById && hasColorAnimated.get() <= 0f) {
+                return 0f;
+            }
+            // the animated value as last drawn: setting it here would invalidate this view, which asks for it again
+            // (invalidate → updateCellsColorProgress → here), endlessly while the color comes or goes
+            return (playProfileAnimation == 0 ? 1f : avatarAnimationProgress) * hasColorAnimated.get();
+        }
+
+        /** The cards' style over this page's color (iOS's {@code ProfileCardStyle}): from the gradient's edge, which the cards lie on. */
+        ProfileCardStyle getCardStyle() {
+            return ProfileCardStyle.of(backgroundGradient != null ? backgroundGradientColor1 : color1);
+        }
+
+        /**
+         * Profile v2: the rows' cards on a colored page are its color under them, darkened (iOS's {@code ProfileCardStyle}),
+         * coming in with the page's color over the theme's {@code color}.
+         */
+        int getPageCardColor(int color) {
+            final float progress = getPageColorProgress();
+            if (progress <= 0f) {
+                return color;
+            }
+            return ColorUtils.blendARGB(ColorUtils.setAlphaComponent(color, 0xFF), getCardStyle().card, progress);
+        }
+
+        /** Whether a colored page's backdrop is drawn now: the rows' and the media's views draw it under their cards. */
+        boolean isPageColored() {
+            return isProfileV2 && (hasColorById || hasColorAnimated.get() > 0f);
+        }
+
+        private final Paint pagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        /**
+         * Profile v2: a colored page's backdrop in this view's coordinates, opaque: {@code shape} or, without one, the
+         * rectangle. The page's background while the color comes in or goes (and as the media take the screen); the night
+         * club's light over it (it dims the backdrop, its pools reach down).
+         */
+        void drawPageBackdrop(Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom, boolean clubLight) {
+            if (right <= left || bottom <= top) {
+                return;
+            }
+            final float progress = getPageColorProgress();
+            if (progress < 1f) {
+                pagePaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundGray), 0xFF));
+                fillPage(canvas, shape, left, top, right, bottom, pagePaint);
+            }
+            if (progress <= 0f) {
+                return;
+            }
+            updateBackgroundGradient();
+            backgroundPaint.setAlpha((int) (0xFF * progress));
+            fillPage(canvas, shape, left, top, right, bottom, backgroundPaint);
+            if (clubLight && musicDance != null) {
+                canvas.save();
+                if (shape != null) {
+                    canvas.clipPath(shape);
+                } else {
+                    canvas.clipRect(left, top, right, bottom);
+                }
+                musicDance.drawClubLight(canvas, getMeasuredWidth(), bottom);
+                canvas.restore();
+            }
+        }
+
+        private void fillPage(Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom, Paint paint) {
+            if (shape != null) {
+                canvas.drawPath(shape, paint);
+            } else {
+                canvas.drawRect(left, top, right, bottom, paint);
+            }
+        }
+
+        /** Whether the rows and the media were last told to draw a colored page's backdrop. */
+        private boolean pageWasColored;
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            if (hasColorAnimated == null) {
+                return; // still constructing
+            }
+            // Profile v2: the rows and the media draw a colored page's backdrop too (its color, the club's light), and once
+            // more as it goes
+            final boolean colored = isPageColored();
+            if (colored || pageWasColored) {
+                if (listView != null) {
+                    listView.invalidate();
+                }
+                if (sharedMediaLayout != null) {
+                    sharedMediaLayout.invalidatePagesBackdrop();
+                }
+            }
+            pageWasColored = colored;
+            updateCellsColorProgress(getPageColorProgress());
+            updateHeaderFadeColor();
         }
 
         private final Paint gapPaint = new Paint();
@@ -3570,7 +4026,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (!hasMainTabs) {
                     canvas.save();
                     canvas.translate(getInternalTranslationX(), 0);
-                    AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight, getInternalVisibility());
+                    int protectionColor = getThemedColor(Theme.key_windowBackgroundWhite);
+                    if (topView != null && topView.isPageColored()) {
+                        // Profile v2: over a colored page's backdrop, its color (the gradient's edge down there)
+                        protectionColor = ColorUtils.blendARGB(protectionColor, topView.color1, topView.getPageColorProgress());
+                    }
+                    AndroidUtilities.drawNavigationBarProtection(canvas, this, protectionColor, navigationBarHeight, getInternalVisibility());
                     canvas.restore();
                 }
             }
@@ -3799,7 +4260,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             initialTab = SharedMediaLayout.TAB_GROUPUSERS;
         }
         createHeaderBar(context);
-        sharedMediaLayout = new SharedMediaLayout(context, did, sharedMediaPreloader, userInfo != null ? userInfo.common_chats_count : 0, sortedUsers, chatInfo, userInfo, initialTab, initialStoryAlbum, this, this, SharedMediaLayout.VIEW_TYPE_PROFILE_ACTIVITY, resourcesProvider, getBaseSimpleGlass().factory) {
+        // Profile v2: the media's rows are on the cards too, in their colors (see getCellsResourcesProvider)
+        sharedMediaLayout = new SharedMediaLayout(context, did, sharedMediaPreloader, userInfo != null ? userInfo.common_chats_count : 0, sortedUsers, chatInfo, userInfo, initialTab, initialStoryAlbum, this, this, SharedMediaLayout.VIEW_TYPE_PROFILE_ACTIVITY, getCellsResourcesProvider(), getBaseSimpleGlass().factory) {
             @Override
             protected int processColor(int color) {
                 return dontApplyPeerColor(color, false);
@@ -4060,7 +4522,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     case ProfileActionsView.KEY_EDIT_USERNAME:
                         TLRPC.User user = getUserConfig().getCurrentUser();
                         if (user == null) return;
-                        ItemOptions itemOptions = ItemOptions.makeOptions(this, actionsView);
+                        ItemOptions itemOptions = makeRowOptions(actionsView);
                         itemOptions.setLongPressSelectionEnabled(false);
                         itemOptions.setGravity(Gravity.LEFT);
                         itemOptions.add(R.drawable.msg_qrcode, getString(R.string.QrCode), () -> {
@@ -4230,6 +4692,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
 
             @Override
+            public void onDraw(Canvas c) {
+                // Profile v2: a colored profile's backdrop under the rows' cards, below the header's (which is over the list)
+                if (topView != null && topView.isPageColored()) {
+                    c.save();
+                    c.translate(topView.getX() - getX(), topView.getY() - getY());
+                    topView.drawPageBackdrop(c, null, 0, topView.getHeaderBackdropBottom(), topView.getMeasuredWidth(), Math.max(topView.getMeasuredHeight(), getY() + getHeight() - topView.getY()), true);
+                    c.restore();
+                }
+                super.onDraw(c);
+            }
+
+            @Override
             public boolean onInterceptTouchEvent(MotionEvent e) {
                 if (sharedMediaLayout != null && sharedMediaLayout.isDragMode()) {
                     return false;
@@ -4304,6 +4778,21 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         // the rows above the list's top go under the header's blur, with their cards
         listView.setSectionsOverscanTop(AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight());
         ThemeBind.backgroundColor(listView, Theme.key_windowBackgroundGray, resourcesProvider);
+        if (isProfileV2) {
+            // Profile v2: a colored profile's backdrop around the cards of the rows and the media, see TopView.drawPageBackdrop
+            listView.setSectionsBackdrop(pageCardsBackdrop);
+            sharedMediaLayout.setPagesBackdrop(pageCardsBackdrop);
+            listView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+                @Override
+                public void onChildViewAttachedToWindow(@NonNull View view) {
+                    applyPageTextColors(view);
+                }
+
+                @Override
+                public void onChildViewDetachedFromWindow(@NonNull View view) {
+                }
+            });
+        }
         listView.setVerticalScrollBarEnabled(false);
         final IBlur3Capture listViewCapture = new ViewGroupPartRenderer(listView, (ViewGroup) fragmentView, (canvas, child, drawingTime) -> {
             if (child == sharedMediaLayout) {
@@ -5331,13 +5820,59 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 updateGooey();
             }
         };
-        avatarContainer2 = new FrameLayout(context) {
+        avatarContainer2 = new HeaderContainer(context) {
 
             CanvasButton canvasButton;
 
+            /** Profile v2: the gifts in front of the avatar, and whatever is added after them, over everything else here. */
+            private int giftsLayerIndex = -1;
+            private boolean drawingGiftsLayer;
+
             @Override
             protected void dispatchDraw(Canvas canvas) {
+                final View front = giftsView != null ? giftsView.getFrontView() : null;
+                giftsLayerIndex = front != null && front.getParent() == this ? indexOfChild(front) : -1;
                 super.dispatchDraw(canvas);
+                drawTitleExtras(canvas, false);
+                if (giftsLayerIndex >= 0) {
+                    // Profile v2: the gifts in front of the avatar draw over the name, the status and the buttons
+                    final long drawingTime = getDrawingTime();
+                    drawingGiftsLayer = true;
+                    for (int i = giftsLayerIndex; i < getChildCount(); i++) {
+                        final View child = getChildAt(i);
+                        if (child.getVisibility() == VISIBLE || child.getAnimation() != null) {
+                            drawChild(canvas, child, drawingTime);
+                        }
+                    }
+                    drawingGiftsLayer = false;
+                    giftsLayerIndex = -1;
+                }
+            }
+
+            /**
+             * Profile v2: what is under the gifts in front of the avatar (the avatar, the photo, the name, the status and
+             * the buttons), as this view draws it, for their lens. The gifts behind the avatar are left out.
+             */
+            @Override
+            void drawUnderGiftsFront(Canvas canvas) {
+                final View front = giftsView != null ? giftsView.getFrontView() : null;
+                if (front == null || front.getParent() != this) {
+                    return;
+                }
+                final int frontIndex = indexOfChild(front);
+                final long drawingTime = getDrawingTime();
+                for (int i = 0; i < frontIndex; i++) {
+                    final View child = getChildAt(i);
+                    if (child == giftsView || child.getVisibility() != VISIBLE) {
+                        continue;
+                    }
+                    drawChild(canvas, child, drawingTime);
+                }
+                drawTitleExtras(canvas, true);
+            }
+
+            /** What this view draws over its children: the status's text of the transition and the photo set by the user. */
+            private void drawTitleExtras(Canvas canvas, boolean forLens) {
                 if (transitionOnlineText != null) {
                     canvas.save();
                     canvas.translate(onlineTextView.getX() + transitionOnlineTextOffsetX, onlineTextView.getY());
@@ -5345,7 +5880,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     transitionOnlineText.draw(canvas);
                     canvas.restore();
                     canvas.restore();
-                    invalidate();
+                    if (!forLens) {
+                        invalidate();
+                    }
                 }
                 if (hasFallbackPhoto && photoDescriptionProgress != 0 && customAvatarProgress != 1f) {
                     float cy = onlineTextView.getY() + onlineTextView.getMeasuredHeight() / 2f;
@@ -5360,7 +5897,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     fallbackImage.draw(canvas);
                     canvas.restore();
 
-                    if (customAvatarProgress == 0) {
+                    if (forLens) {
+                        // the button over the photo is only a touch area and its ripple
+                    } else if (customAvatarProgress == 0) {
                         if (canvasButton == null) {
                             canvasButton = new CanvasButton(this);
                             canvasButton.setDelegate(() -> {
@@ -5394,6 +5933,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                if (giftsLayerIndex >= 0 && !drawingGiftsLayer && indexOfChild(child) >= giftsLayerIndex) {
+                    // drawn after the titles' extras, see dispatchDraw
+                    return false;
+                }
                 // the selection of the media hides the profile's titles, the buttons under them stay
                 if (headerTitlesAlpha < 1f && child != actionsView && child != musicView && child != balanceView) {
                     if (headerTitlesAlpha <= 0f) {
@@ -5766,7 +6309,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         avatarContainer2.addView(giftsView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (giftsView.getFrontView() != null) {
-            avatarContainer2.addView(giftsView.getFrontView(), avatarContainer2.indexOfChild(avatarGooey) + 1, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            // Profile v2: the gifts in front of the avatar are over the name, the status and the buttons too: the last
+            // view here, so they take the touches first (only a touch on a gift: the rest falls through to the buttons)
+            avatarContainer2.addView(giftsView.getFrontView(), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             giftsView.setTouchHandOffTarget(listView);
         }
         if (musicDance != null) {
@@ -5794,16 +6339,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
 
                 @Override
-                public void drawAvatar(Canvas canvas) {
-                    if (avatarGooey == null || giftsView == null || avatarGooey.getVisibility() != View.VISIBLE || avatarGooey.getAlpha() <= 0f) {
+                public void drawFront(Canvas canvas) {
+                    if (!(avatarContainer2 instanceof HeaderContainer) || giftsView == null) {
                         return;
                     }
+                    // the avatar, and the name, the status and the buttons the gifts in front of it are over
                     final int count = canvas.save();
-                    canvas.translate(avatarGooey.getX() - giftsView.getX(), avatarGooey.getY() - giftsView.getY());
-                    if (avatarGooey.getAlpha() < 1f) {
-                        canvas.saveLayerAlpha(0, 0, avatarGooey.getWidth(), avatarGooey.getHeight(), (int) (0xFF * avatarGooey.getAlpha()));
-                    }
-                    avatarGooey.draw(canvas);
+                    canvas.translate(-giftsView.getX(), -giftsView.getY());
+                    ((HeaderContainer) avatarContainer2).drawUnderGiftsFront(canvas);
                     canvas.restoreToCount(count);
                 }
             });
@@ -6089,9 +6632,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (mediaProgress > 0f) {
                 // going over to the media: the rows above them fade into the background of the pages
                 final float mediaTop = mediaProgress < 1f ? listView.getY() + sharedMediaLayout.getY() : Float.MAX_VALUE;
-                captureFillPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
-                captureFillPaint.setAlpha((int) (255 * mediaProgress));
-                c.drawRect(p.left, p.top, p.right, Math.min(p.bottom, mediaTop), captureFillPaint);
+                final float fillBottom = Math.min(p.bottom, mediaTop);
+                if (topView.isPageColored() && ViewPositionWatcher.computeRectInParent(topView, root, captureViewRect)) {
+                    // Profile v2: a colored page's backdrop goes on over the media, the glass of their header is tinted by it
+                    final float x = captureViewRect.left, y = captureViewRect.top;
+                    final int restore = c.saveLayerAlpha(p.left, p.top, p.right, fillBottom, (int) (255 * mediaProgress));
+                    c.translate(x, y);
+                    topView.drawPageBackdrop(c, null, p.left - x, p.top - y, p.right - x, fillBottom - y, false);
+                    c.restoreToCount(restore);
+                } else {
+                    captureFillPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+                    captureFillPaint.setAlpha((int) (255 * mediaProgress));
+                    c.drawRect(p.left, p.top, p.right, fillBottom, captureFillPaint);
+                }
             }
             sharedMediaLayout.capturePages(c, p, root);
             captureHeaderImage(avatarGooey, c, p, root);
@@ -6216,7 +6769,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     /** 0 over the profile's own header (colored, the photo), 1 where the header is the glass of the simple screens. */
     private float getHeaderSimpleFactor() {
-        return Math.max(headerBlurFactor, mediaHeaderAnimationProgress);
+        return Math.max(headerBlurFactor, getMediaHeaderColorProgress());
+    }
+
+    /**
+     * Profile v2: a colored profile stays colored over the media too (the page's backdrop under the pages, the glass of their
+     * header tinted by it), so the header's texts and icons stay the colored header's white instead of the simple screens'.
+     */
+    private boolean mediaKeepsPageColor() {
+        return isProfileV2 && topView != null && topView.hasColorById;
+    }
+
+    /** How far the header's colors have gone over to the simple screens' as the media take the screen. */
+    private float getMediaHeaderColorProgress() {
+        return mediaKeepsPageColor() ? 0f : mediaHeaderAnimationProgress;
     }
 
     /** The glass of the action buttons, the music pills and the header's buttons. */
@@ -6264,7 +6830,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void updateHeaderBlur() {
-        final float factor = isTopic || openAnimationInProgress ? 0 : getHeaderFadeProgress();
+        // Profile v2: a colored profile keeps its color as the header collapses, the rows go under it (iOS's coloured page):
+        // its backdrop is the whole screen's, the glass of the simple screens would put a plain band over it
+        final boolean keepsColor = isProfileV2 && topView != null && topView.hasColorById;
+        final float factor = isTopic || openAnimationInProgress || keepsColor ? 0 : getHeaderFadeProgress();
         if (headerBlurFactor != factor) {
             final boolean lightChanged = (headerBlurFactor > 0.5f) != (factor > 0.5f);
             headerBlurFactor = factor;
@@ -6310,6 +6879,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             // at the top of the screen wherever the media are
             headerFadeView.setTranslationY(-(listView.getY() + sharedMediaLayout.getY()));
         }
+        // the corners of the rows' cards are drawn over the media: not over the glass of their header
+        listView.setSectionsCornersClipTop(media && mediaHeaderAnimationProgress > 0 ? Math.max(0, headerFadeView.getHeight() - listView.getY()) : 0);
     }
 
     private void updateGooey() {
@@ -6881,6 +7452,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateNotifications(true);
             return;
         }
+        // Profile v2: in the cards' colors on a colored page, see getCellsResourcesProvider
         ChatNotificationsPopupWrapper chatNotificationsPopupWrapper = new ChatNotificationsPopupWrapper(getContext(), currentAccount, null, true, true, new ChatNotificationsPopupWrapper.Callback() {
             @Override
             public void toggleSound() {
@@ -6940,7 +7512,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 notifySettings.setExceptions(notificationsExceptionTopics);
                 presentFragment(notifySettings);
             }
-        }, getResourceProvider());
+        }, getCellsResourcesProvider());
         chatNotificationsPopupWrapper.update(did, topicId, notificationsExceptionTopics);
         if (AndroidUtilities.isTablet()) {
             final View v = parentLayout.getView();
@@ -7489,7 +8061,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 bg = ((RecyclerListView) view.getParent()).getClipBackground(view);
             }
 
-            ItemOptions.makeOptions(this, view)
+            makeRowOptions(view)
                     .setScrimViewBackground(bg)
                     .setLongPressSelectionEnabled(false)
                     .addIf(!self, R.drawable.msg_discussion, getString(R.string.SendMessage), () -> {
@@ -7758,7 +8330,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return true;
             }
 
-            final ItemOptions o = ItemOptions.makeOptions(this, view);
+            final ItemOptions o = makeRowOptions(view);
             o.setScrimViewBackground(listView.getClipBackground(view));
             o.setLongPressSelectionEnabled(false);
             if (position == phoneRow) {
@@ -7854,7 +8426,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
 
-                ItemOptions.makeOptions(this, view)
+                makeRowOptions(view)
                     .setScrimViewBackground(listView.getClipBackground(view))
                     .setLongPressSelectionEnabled(false)
                     .add(R.drawable.msg_copy, getString(R.string.Copy), () -> {
@@ -8056,7 +8628,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateHeaderBlur();
             if (onlineTextView != null && !isPulledDown) {
                 // the status turns into the counter of the media on the header of the media
-                onlineTextView.setTextColor(ColorUtils.blendARGB(getStatusTextColor(), getThemedColor(Theme.key_player_actionBarSubtitle), value));
+                onlineTextView.setTextColor(ColorUtils.blendARGB(getStatusTextColor(), getThemedColor(Theme.key_player_actionBarSubtitle), getMediaHeaderColorProgress()));
             }
             updateHeaderBlurViews();
             if (storyView != null) {
@@ -8067,25 +8639,27 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
             topView.invalidate();
 
+            // a colored page keeps the colored header's colors over the media
+            final float colorValue = getMediaHeaderColorProgress();
             int color1 = peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title);
             int color2 = getThemedColor(Theme.key_player_actionBarTitle);
-            int c = AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f);
+            int c = AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f);
             nameTextView.setTextColor(c);
             if (lockIconDrawable != null) {
                 lockIconDrawable.setColorFilter(peerColor != null ? Color.WHITE : c, PorterDuff.Mode.MULTIPLY);
             }
             if (scamDrawable != null) {
                 color1 = getThemedColor(Theme.key_avatar_subtitleInProfileBlue);
-                scamDrawable.setColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f));
+                scamDrawable.setColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f));
             }
 
             color1 = peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon);
             color2 = getThemedColor(Theme.key_actionBarActionModeDefaultIcon);
-            actionBar.setItemsColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), false);
+            actionBar.setItemsColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), false);
 
             color1 = peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue);
             color2 = getThemedColor(Theme.key_actionBarActionModeDefaultSelector);
-            actionBar.setItemsBackgroundColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), false);
+            actionBar.setItemsBackgroundColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), false);
 
             topView.invalidate();
             // the icons of the header's buttons are the glass header's, see updateHeaderButtonsColors
@@ -8093,19 +8667,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (verifiedDrawable != null) {
                 color1 = peerColor != null ? Theme.adaptHSV(ColorUtils.blendARGB(peerColor.getColor2(), peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), .4f), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f) : getThemedColor(Theme.key_profile_verifiedBackground);
                 color2 = getThemedColor(Theme.key_player_actionBarTitle);
-                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             if (verifiedCheckDrawable != null) {
                 color1 = peerColor != null ? Color.WHITE : dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedCheck));
                 color2 = getThemedColor(Theme.key_windowBackgroundWhite);
-                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             if (premiumStarDrawable != null) {
                 color1 = dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedBackground));
                 color2 = dontApplyPeerColor(getThemedColor(Theme.key_player_actionBarTitle));
-                premiumStarDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                premiumStarDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             updateEmojiStatusDrawableColor();
@@ -8124,6 +8698,124 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     /* The header of the media: glass over the pages */
 
     private View headerFadeView;
+
+    /** Profile v2: the glass of the media's tabs on a colored page: the cards' color, white strokes, as the page's color shows. */
+    private class PageTabsGlassColors implements BlurredBackgroundProvider {
+        private final BlurredBackgroundColorProvider base;
+
+        PageTabsGlassColors(BlurredBackgroundColorProvider base) {
+            this.base = base;
+        }
+
+        private float progress() {
+            return topView != null ? topView.getPageColorProgress() : 0f;
+        }
+
+        @Override
+        public int getShadowColor() {
+            // read first as the glass reads its colors: a themed base follows the theme
+            if (base instanceof BlurredBackgroundColorProviderThemed) {
+                ((BlurredBackgroundColorProviderThemed) base).updateColors();
+            }
+            return base.getShadowColor();
+        }
+
+        @Override
+        public int getBackgroundColor() {
+            final int color = base.getBackgroundColor();
+            final float progress = progress();
+            if (progress <= 0f) {
+                return color;
+            }
+            final int card = ColorUtils.setAlphaComponent(topView.getCardStyle().card, Math.max(0xC0, Color.alpha(color)));
+            return ColorUtils.blendARGB(color, card, progress);
+        }
+
+        @Override
+        public int getStrokeColorTop() {
+            return ColorUtils.blendARGB(base.getStrokeColorTop(), 0x20FFFFFF, progress());
+        }
+
+        @Override
+        public int getStrokeColorBottom() {
+            return ColorUtils.blendARGB(base.getStrokeColorBottom(), 0x14FFFFFF, progress());
+        }
+
+        @Override
+        public int getOutlineShadowColor() {
+            return base.getOutlineShadowColor();
+        }
+
+        @Override
+        public int getOutlineColor() {
+            return base.getOutlineColor();
+        }
+
+        @Override
+        public float getOutlineWidth() {
+            return base.getOutlineWidth();
+        }
+
+        @Override
+        public float getShadowRadiusOverride() {
+            return base.getShadowRadiusOverride();
+        }
+
+        @Override
+        public float getShadowDyOverride() {
+            return base.getShadowDyOverride();
+        }
+
+        @Override
+        public float getStrokeWidthTop() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getStrokeWidthTop() : 0;
+        }
+
+        @Override
+        public float getStrokeWidthBottom() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getStrokeWidthBottom() : 0;
+        }
+
+        @Override
+        public float getShadowRadius() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowRadius() : 0;
+        }
+
+        @Override
+        public float getShadowDx() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowDx() : 0;
+        }
+
+        @Override
+        public float getShadowDy() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowDy() : 0;
+        }
+    }
+    /** The overlay of the header's blurs: the screen's background, or a colored page's top color as far as it shows. */
+    private GlassSourceColor headerFadeColor;
+
+    private void updateHeaderFadeColor() {
+        if (headerFadeColor == null || topView == null) {
+            return;
+        }
+        final int background = getBaseSimpleGlass().getBackgroundSourceColor();
+        final float progress = topView.getPageColorProgress();
+        // the page under the glass: its edge colour (the gradient's centre is at the photo, off the screen by then)
+        final int pageTop = topView.color1;
+        final int color = progress > 0f ? ColorUtils.blendARGB(background, pageTop | 0xFF000000, progress) : background;
+        if (headerFadeColor.getColor() != color) {
+            headerFadeColor.setColor(color);
+            if (sharedMediaLayout != null) {
+                sharedMediaLayout.updateTabsGlassColors();
+            }
+            if (headerFadeView != null) {
+                headerFadeView.invalidate();
+            }
+            if (headerBlurView != null) {
+                headerBlurView.invalidate();
+            }
+        }
+    }
 
     /**
      * The header of the profile: glass back (QR on the main tab) button and the glass pill of the buttons,
@@ -8297,10 +8989,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return true;
         });
         sharedMediaLayout.addPagesOverlay(headerFadeView, 0);
-        headerFadeView.setBackground(glass.createActionBarFadeDrawable(headerFadeView));
+        // Profile v2: the blur's overlay takes a colored page's color, see updateHeaderFadeColor
+        headerFadeColor = new GlassSourceColor();
+        headerFadeColor.setColor(glass.getBackgroundSourceColor());
+        headerFadeView.setBackground(BaseFragmentSimpleGlass.createActionBarFadeDrawable(glassEngine, glass.getFadeBlurredSource(), headerFadeColor, headerFadeView));
         // the progressive blur of the simple screens over the rows, under the name and the buttons
         headerBlurView = new View(getContext());
-        headerBlurView.setBackground(glass.createActionBarFadeDrawable(headerBlurView));
+        headerBlurView.setBackground(BaseFragmentSimpleGlass.createActionBarFadeDrawable(glassEngine, glass.getFadeBlurredSource(), headerFadeColor, headerBlurView));
+        if (isProfileV2) {
+            final BlurredBackgroundColorProvider tabsColors = sharedMediaLayout.getTabsGlassColors();
+            if (tabsColors != null) {
+                sharedMediaLayout.setTabsGlassColors(new PageTabsGlassColors(tabsColors));
+            }
+        }
+        updateHeaderFadeColor();
         contentView.addView(headerBlurView, contentView.indexOfChild(avatarContainer2), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
         glassEngine.addScrolledView(listView);
         sharedMediaLayout.setPagesGlassEngine(glassEngine);
@@ -11698,9 +12400,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             verifiedCheckDrawable = Theme.profile_verifiedCheckDrawable.getConstantState().newDrawable().mutate();
             if (peerColor != null) {
                 int color = Theme.adaptHSV(peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f);
-                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
                 color = Color.WHITE;
-                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_windowBackgroundWhite), mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_windowBackgroundWhite), getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
             }
             verifiedCrossfadeDrawable = new CrossfadeDrawable(
                     new CombinedDrawable(verifiedDrawable, verifiedCheckDrawable),
@@ -11786,14 +12488,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (peerColor != null) {
             fromColor = ColorUtils.blendARGB(peerColor.getStoryColor1(Theme.isCurrentThemeDark()), 0xFFFFFFFF, 0.25f);
         } else {
-            fromColor = AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress, 1.0f);
+            fromColor = AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress(), 1.0f);
         }
-        final int color = ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0xffffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), Math.max(mediaHeaderAnimationProgress, headerBlurFactor));
+        final int color = ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0xffffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), Math.max(getMediaHeaderColorProgress(), headerBlurFactor));
         if (emojiStatusDrawable != null) {
             emojiStatusDrawable.setColor(color);
         }
         if (botVerificationDrawable != null) {
-            botVerificationDrawable.setColor(ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0x99ffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress));
+            botVerificationDrawable.setColor(ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0x99ffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress()));
         }
         animatedStatusView.setColor(color);
         lastEmojiStatusProgress = progress;
@@ -12430,6 +13132,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (topView != null) {
             topView.setBackgroundColorId(peerColor, true);
         }
+        if (isProfileV2) {
+            // Profile v2: the page's backdrop, its texts and the header's collapse follow the color
+            updatePageTextColors();
+            updateHeaderBlur();
+            if (listView != null) {
+                listView.invalidate();
+            }
+        }
         if (onlineTextView != null) {
             int statusColor;
             if (onlineTextView.getTag() instanceof Integer) {
@@ -12443,21 +13153,21 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             showStatusButton.setBackgroundColor(ColorUtils.blendARGB(Theme.multAlpha(Theme.adaptHSV(actionBarBackgroundColor, +0.18f, -0.1f), 0.5f), 0x23ffffff, currentExpandAnimatorValue));
         }
         if (actionBar != null) {
-            actionBar.setItemsColor(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), mediaHeaderAnimationProgress), false);
-            actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue), getThemedColor(Theme.key_actionBarActionModeDefaultSelector), mediaHeaderAnimationProgress), false);
+            actionBar.setItemsColor(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), getMediaHeaderColorProgress()), false);
+            actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue), getThemedColor(Theme.key_actionBarActionModeDefaultSelector), getMediaHeaderColorProgress()), false);
         }
         if (verifiedDrawable != null) {
             final int color1 = peerColor != null ? Theme.adaptHSV(ColorUtils.blendARGB(peerColor.getColor2(), peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), .4f), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f) : getThemedColor(Theme.key_profile_verifiedBackground);
             final int color2 = getThemedColor(Theme.key_player_actionBarTitle);
-            verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+            verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
         }
         if (verifiedCheckDrawable != null) {
             final int color1 = peerColor != null ? Color.WHITE : dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedCheck));
             final int color2 = getThemedColor(Theme.key_windowBackgroundWhite);
-            verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+            verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
         }
         if (nameTextView != null) {
-            nameTextView.setTextColor(ColorUtils.blendARGB(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress), Color.WHITE, currentExpandAnimatorValue));
+            nameTextView.setTextColor(ColorUtils.blendARGB(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress()), Color.WHITE, currentExpandAnimatorValue));
         }
         if (autoDeletePopupWrapper != null && autoDeletePopupWrapper.textView != null) {
             autoDeletePopupWrapper.textView.invalidate();
@@ -13538,6 +14248,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         ;
 
         private Context mContext;
+        /** The cells' provider: on a colored v2 page, the card style's colors, see {@link #getCellsResourcesProvider}. */
+        private final Theme.ResourcesProvider resourcesProvider = getCellsResourcesProvider();
 
         public ListAdapter(Context context) {
             mContext = context;
@@ -13622,11 +14334,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     break;
                 }
                 case VIEW_TYPE_SHADOW: {
-                    view = new ShadowSectionCell(mContext, resourcesProvider);
+                    view = new ShadowSectionCell(mContext, ProfileActivity.this.resourcesProvider);
                     break;
                 }
                 case VIEW_TYPE_SHADOW_TEXT: {
-                    view = new TextInfoPrivacyCell(mContext, resourcesProvider);
+                    // off the cards: on the page's backdrop, see applyPageTextColors
+                    view = new TextInfoPrivacyCell(mContext, ProfileActivity.this.resourcesProvider);
                     break;
                 }
                 case VIEW_TYPE_COLORFUL_TEXT: {
@@ -13710,12 +14423,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     break;
                 }
                 case VIEW_TYPE_ADDTOGROUP_INFO: {
-                    view = new TextInfoPrivacyCell(mContext, resourcesProvider);
+                    view = new TextInfoPrivacyCell(mContext, ProfileActivity.this.resourcesProvider);
                     break;
                 }
                 case VIEW_TYPE_LOCATION:
                     view = new ProfileLocationCell(mContext, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_HOURS:
                     view = new ProfileHoursCell(mContext, resourcesProvider) {
@@ -13724,11 +14437,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             return dontApplyPeerColor(color, false);
                         }
                     };
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_VERSION:
                 default: {
-                    TextInfoPrivacyCell cell = new TextInfoPrivacyCell(mContext, 10, resourcesProvider);
+                    TextInfoPrivacyCell cell = new TextInfoPrivacyCell(mContext, 10, ProfileActivity.this.resourcesProvider);
                     cell.getTextView().setGravity(Gravity.CENTER_HORIZONTAL);
                     ThemeBind.textColor(cell.getTextView(), Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
                     cell.getTextView().setMovementMethod(null);
@@ -13768,10 +14481,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 case VIEW_TYPE_PREMIUM_TEXT_CELL:
                 case VIEW_TYPE_STARS_TEXT_CELL:
                     view = new ProfilePremiumCell(mContext, viewType == VIEW_TYPE_PREMIUM_TEXT_CELL ? 0 : 1, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_CHANNEL:
-                    view = new ProfileChannelCell(ProfileActivity.this) {
+                    view = new ProfileChannelCell(ProfileActivity.this, resourcesProvider) {
                         @Override
                         public int processColor(int color) {
                             return dontApplyPeerColor(color, false);
@@ -13789,7 +14502,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     });
                     frameLayout.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 18, 14, 18, 14));
                     view = frameLayout;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
             }
             if (viewType != VIEW_TYPE_SHARED_MEDIA) {
@@ -13869,7 +14582,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     } else if (position == botPermissionsHeader) {
                         headerCell.setText(LocaleController.getString(R.string.BotProfilePermissions));
                     }
-                    headerCell.setTextColor(dontApplyPeerColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader), false));
+                    headerCell.setTextColor(dontApplyPeerColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider), false));
                     break;
                 case VIEW_TYPE_TEXT_DETAIL_MULTILINE:
                 case VIEW_TYPE_TEXT_DETAIL_MULTILINE_2:
@@ -16210,7 +16923,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         if (actionBar != null && actionBar.isActionModeShowed()) {
             color = getThemedColor(Theme.key_actionBarActionModeDefault);
-        } else if (mediaHeaderVisible || headerBlurFactor > 0.5f) {
+        } else if (mediaHeaderVisible && !mediaKeepsPageColor() || headerBlurFactor > 0.5f) {
             color = getThemedColor(Theme.key_windowBackgroundWhite);
         } else if (peerColor != null) {
             color = peerColor.getBgColor2(Theme.isCurrentThemeDark());
@@ -16662,7 +17375,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private boolean editNotes(View view, int position) {
-        final ItemOptions o = ItemOptions.makeOptions(this, view);
+        final ItemOptions o = makeRowOptions(view);
         o.setScrimViewBackground(listView.getClipBackground(view));
         o.setLongPressSelectionEnabled(false);
         o.addIf(userInfo != null, R.drawable.msg_copy, getString(R.string.Copy), () -> {
@@ -16747,7 +17460,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             copiedText = getString(R.string.BirthdayCopied);
         }
 
-        final ItemOptions itemOptions = ItemOptions.makeOptions(this, cell);
+        final ItemOptions itemOptions = makeRowOptions(cell);
         itemOptions.setScrimViewBackground(listView.getClipBackground(cell));
         itemOptions.setLongPressSelectionEnabled(false);
         itemOptions.setGravity(Gravity.LEFT);
@@ -17431,7 +18144,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (blurredView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && blurredView.getForeground() instanceof ColorDrawable) {
                 ((ColorDrawable) blurredView.getForeground()).setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 100));
             }
-            final float value = mediaHeaderAnimationProgress;
+            final float value = getMediaHeaderColorProgress();
             if (premiumStarDrawable != null) {
                 lastExtraColors[6] = setFilterIfChanged(premiumStarDrawable, AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), value, 1.0f), lastExtraColors[6], PorterDuff.Mode.MULTIPLY);
             }

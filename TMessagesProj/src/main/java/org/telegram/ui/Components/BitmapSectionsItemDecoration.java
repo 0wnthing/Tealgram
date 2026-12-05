@@ -13,6 +13,7 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -78,6 +79,9 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
     private int animatedSectionsCount;
     private float[] animatedGroups = new float[32];
     private int animatedGroupsCount;
+    /** The list's backdrop while it shows instead of the background color, see {@link RecyclerListView.SectionsBackdrop}. */
+    private RecyclerListView.SectionsBackdrop backdrop;
+    private final Path backdropCornerPath = new Path();
 
     public BitmapSectionsItemDecoration(
             RecyclerListView parent,
@@ -148,6 +152,11 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         if (position == adapter.getItemCount() - 1) outRect.bottom = padding;
     }
 
+    private RecyclerListView.SectionsBackdrop activeBackdrop() {
+        final RecyclerListView.SectionsBackdrop backdrop = parent.getSectionsBackdrop();
+        return backdrop != null && backdrop.isActive() ? backdrop : null;
+    }
+
     @Override
     public void onDraw(@NonNull Canvas canvas, @NonNull RecyclerView recyclerView, @NonNull RecyclerView.State state) {
         if (recyclerView != parent) return;
@@ -156,9 +165,19 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
             drawSectionsBackgrounds(canvas);
             return;
         }
+        backdrop = activeBackdrop();
+        try {
+            // a backdrop is drawn in rectangles: not in one call of vertices with the sections
+            drawBackgroundAndSections(canvas, backdrop != null && drawingMode == RecyclerListView.SectionsDrawingMode.DRAW_VERTICES ? RecyclerListView.SectionsDrawingMode.OPTIMIZED_BACKGROUND : drawingMode);
+        } finally {
+            backdrop = null;
+        }
+    }
+
+    private void drawBackgroundAndSections(Canvas canvas, RecyclerListView.SectionsDrawingMode drawingMode) {
         switch (drawingMode) {
             case FULL_BACKGROUND:
-                canvas.drawRect(0.0f, 0.0f, parent.getWidth(), parent.getHeight(), backgroundPaint);
+                drawBackgroundRect(canvas, 0.0f, 0.0f, parent.getWidth(), parent.getHeight());
                 drawSectionsBackgrounds(canvas);
                 break;
             case SECTION_COLOR_BACKGROUND:
@@ -563,11 +582,19 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         final int sectionColor = parent.getSectionColorForDecoration();
         final int foregroundAlpha = Math.round(Color.alpha(sectionColor) * Math.max(0.0f, Math.min(1.0f, alpha)));
         final int foreground = ColorUtils.setAlphaComponent(sectionColor, foregroundAlpha);
+        if (backdrop != null) {
+            // over a backdrop, not the background color: a fading section (an item changing, e.g. the bio expanding) shows it
+            return foreground;
+        }
         return ColorUtils.compositeColors(foreground, backgroundPaint.getColor());
     }
 
     private void drawBackgroundRect(Canvas canvas, float left, float top, float right, float bottom) {
         if (right <= left || bottom <= top) return;
+        if (backdrop != null) {
+            backdrop.draw(parent, canvas, null, left, top, right, bottom);
+            return;
+        }
         if (collectingVertices) {
             addVerticesRect(left, top, right, bottom, backgroundPaint.getColor());
         } else {
@@ -663,18 +690,27 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         if (recyclerView != parent || radius <= 0.0f) return;
         updateBackgroundColor();
         ensureBitmaps();
-        collectingCornerVertices = drawBackground && drawingMode == RecyclerListView.SectionsDrawingMode.DRAW_VERTICES;
+        backdrop = activeBackdrop();
+        collectingCornerVertices = backdrop == null && drawBackground && drawingMode == RecyclerListView.SectionsDrawingMode.DRAW_VERTICES;
         if (collectingCornerVertices) beginCornerVertices();
-        if (parent.isAnimating()) {
-            drawAnimatedCorners(canvas);
-        } else {
-            drawStableCorners(canvas);
+        final float clipTop = parent.getSectionsCornersClipTop();
+        final int restore = clipTop > 0.0f ? canvas.save() : -1;
+        if (restore >= 0) canvas.clipRect(0.0f, clipTop, parent.getWidth(), parent.getHeight());
+        try {
+            if (parent.isAnimating()) {
+                drawAnimatedCorners(canvas);
+            } else {
+                drawStableCorners(canvas);
+            }
+            drawForcedSectionsCorners(canvas);
+        } finally {
+            backdrop = null;
         }
-        drawForcedSectionsCorners(canvas);
         if (collectingCornerVertices) {
             collectingCornerVertices = false;
             flushCornerVertices(canvas);
         }
+        if (restore >= 0) canvas.restoreToCount(restore);
     }
 
     private void drawStableCorners(Canvas canvas) {
@@ -777,6 +813,10 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
     }
 
     private void drawCorner(Canvas canvas, int corner, float left, float top, float right, float bottom) {
+        if (backdrop != null) {
+            drawBackdropCorner(canvas, corner, left, top, right, bottom);
+            return;
+        }
         final int srcLeft = (corner & 1) == 0 ? 0 : bitmapSize;
         final int srcTop = corner < 2 ? 0 : bitmapSize;
         if (collectingCornerVertices) {
@@ -786,6 +826,26 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         cornerSrc.set(srcLeft, srcTop, srcLeft + bitmapSize, srcTop + bitmapSize);
         cornerDst.set(left, top, right, bottom);
         canvas.drawBitmap(cornerBitmap, cornerSrc, cornerDst, bitmapPaint);
+    }
+
+    /**
+     * A corner of a section over a backdrop: the backdrop where the bitmap has the background color, outside the circle
+     * of the radius around the corner's inner point (scaled with the corner, as the bitmap is).
+     */
+    private void drawBackdropCorner(Canvas canvas, int corner, float left, float top, float right, float bottom) {
+        if (right <= left || bottom <= top || bitmapSize <= 0) return;
+        final float r = radius * (right - left) / bitmapSize;
+        final float cx = (corner & 1) == 0 ? right : left;
+        final float cy = corner < 2 ? bottom : top;
+        backdropCornerPath.rewind();
+        backdropCornerPath.setFillType(Path.FillType.EVEN_ODD);
+        backdropCornerPath.addRect(left, top, right, bottom, Path.Direction.CW);
+        backdropCornerPath.addCircle(cx, cy, r, Path.Direction.CW);
+        canvas.save();
+        // the circle's parts outside the corner are not in it
+        canvas.clipRect(left, top, right, bottom);
+        backdrop.draw(parent, canvas, backdropCornerPath, left, top, right, bottom);
+        canvas.restore();
     }
 
     private void beginCornerVertices() {

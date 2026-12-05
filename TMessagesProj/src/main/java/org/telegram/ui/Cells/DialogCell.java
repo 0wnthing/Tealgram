@@ -4258,9 +4258,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
 
                 final int tpColor = timeLayout.getPaint().getColor();
-                final boolean updateTextColor = tpColor != timeTextPaint.getColor();
+                // the plain date in a provider's color (e.g. a colored profile's card), the shared paint is the theme's
+                final int timeColor = resourcesProvider != null && timeTextPaint == Theme.dialogs_timePaint ? Theme.getColor(Theme.key_chats_date, resourcesProvider) : timeTextPaint.getColor();
+                final boolean updateTextColor = tpColor != timeColor;
                 if (updateTextColor) {
-                    timeLayout.getPaint().setColor(timeTextPaint.getColor());
+                    timeLayout.getPaint().setColor(timeColor);
                 }
                 SpoilerEffect.layoutDrawMaybe(timeLayout, canvas);
                 if (updateTextColor) {

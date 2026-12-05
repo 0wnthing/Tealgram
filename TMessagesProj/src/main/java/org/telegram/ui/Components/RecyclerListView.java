@@ -3400,6 +3400,54 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
 
     public static final int TAG_NOT_SECTION = -33024;
 
+    /**
+     * What shows around and between the sections instead of their background color, e.g. a screen-wide gradient behind
+     * the list: the sections' corners and, where the sections draw the background, the background itself. Only the
+     * sections drawn by {@link BitmapSectionsItemDecoration} (not the legacy ones) take it.
+     */
+    public interface SectionsBackdrop {
+        /** Whether it shows now: otherwise the sections are drawn over their background color as usual. */
+        boolean isActive();
+
+        /** Fills {@code shape}, or the rectangle without one, in the coordinates of {@code list}; the rectangle bounds the shape. */
+        void draw(View list, Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom);
+
+        /** The sections' own fill over it, given the theme's ({@code color}): e.g. a tint of the backdrop under them. */
+        default int sectionColor(int color) {
+            return color;
+        }
+    }
+
+    private SectionsBackdrop sectionsBackdrop;
+
+    public void setSectionsBackdrop(SectionsBackdrop backdrop) {
+        if (sectionsBackdrop != backdrop) {
+            sectionsBackdrop = backdrop;
+            invalidate();
+        }
+    }
+
+    public SectionsBackdrop getSectionsBackdrop() {
+        return sectionsBackdrop;
+    }
+
+    private float sectionsCornersClipTop;
+
+    /**
+     * The sections' corners (drawn over the children) are not drawn above {@code top}, in the list's coordinates: e.g. where
+     * the host's glass header covers a child that is drawn under it. 0 to draw them all.
+     */
+    public void setSectionsCornersClipTop(float top) {
+        if (sectionsCornersClipTop != top) {
+            sectionsCornersClipTop = top;
+            invalidate();
+        }
+    }
+
+    public float getSectionsCornersClipTop() {
+        return sectionsCornersClipTop;
+    }
+
     public void disableSections() {
         ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
         bitmapSectionsDrawBackground = false;
@@ -3592,7 +3640,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     }
 
     int getSectionColorForDecoration() {
-        return Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        final int color = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        return sectionsBackdrop != null && sectionsBackdrop.isActive() ? sectionsBackdrop.sectionColor(color) : color;
     }
 
     int getSectionsBackgroundColorForDecoration() {
@@ -3836,8 +3885,11 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     private final static Path sectionBackgroundPath = new Path();
     private final static float[] radii = new float[8];
     public static void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha, Theme.ResourcesProvider resourcesProvider) {
+        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+    }
+    private static void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha, int color) {
         sectionBackgroundPaint.setShadowLayer(0, 0, 0, 0);
-        sectionBackgroundPaint.setColor(multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), alpha));
+        sectionBackgroundPaint.setColor(multAlpha(color, alpha));
         if (topRadius <= 0 && bottomRadius <= 0) {
             canvas.drawRect(rect, sectionBackgroundPaint);
         } else if (topRadius == bottomRadius) {
@@ -3851,7 +3903,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         }
     }
     public void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
-        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, getSectionColorForDecoration());
     }
 
     private final Path clipPath = new Path();
@@ -3945,7 +3997,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         if (prev && next && !forceRound) {
             prev = top(child) >= rect.top;
             next = bottom(child) <= rect.bottom;
-            if (prev && next) return Theme.createRoundRectDrawable(0, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            if (prev && next) return Theme.createRoundRectDrawable(0, getSectionColorForDecoration());
         }
         final Path clipPath = new Path();
         if (!prev && !next || forceRound) {
@@ -3966,7 +4018,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                 canvas.save();
                 canvas.translate(-child.getX(), -child.getY());
                 canvas.clipPath(clipPath);
-                paint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), paint.getAlpha()));
+                // the section's fill: a backdrop's tint of it too (e.g. a colored profile's card)
+                paint.setColor(ColorUtils.setAlphaComponent(getSectionColorForDecoration(), paint.getAlpha()));
                 canvas.drawRect(rect, paint);
                 canvas.restore();
             }

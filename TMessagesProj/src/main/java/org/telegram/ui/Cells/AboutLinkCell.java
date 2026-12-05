@@ -308,7 +308,12 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         }
         canvas.translate(0, textY = dp(8));
 
+        // the paint is the theme's, shared: a provider's text color (e.g. a colored profile's card) only for this draw
+        final int themeTextColor = Theme.profile_aboutTextPaint.getColor();
         try {
+            if (resourcesProvider != null) {
+                Theme.profile_aboutTextPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            }
             Theme.profile_aboutTextPaint.linkColor = processColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
             if (firstThreeLinesLayout == null || !shouldExpand) {
                 if (textLayout != null) {
@@ -345,6 +350,8 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
             }
         } catch (Exception e) {
             FileLog.e(e);
+        } finally {
+            Theme.profile_aboutTextPaint.setColor(themeTextColor);
         }
         canvas.restore();
     }
