@@ -10,6 +10,9 @@ is far from the original, it shows right under it.
 - **Tap the plate**: the chat goes to your reply. **Tap the quote in the reply**: it goes back (today's quote
   navigation; the "scroll down" button also returns).
 - A reply to a recent message (close to the end) behaves as today.
+- **Send from a little above the end** (the newest message still on screen, no "scroll down" button): the chat
+  glides down to your message instead of jumping there, and the keyboard stays open as today. A send that scrolls down
+  never closes the keyboard, so the list doesn't resize in the middle of the scroll.
 
 The plate is local: only you see it, nothing extra is sent and the message does not change for anyone else. Plates are
 kept in memory, so they are gone after the app restarts.

@@ -135,6 +135,7 @@ import org.telegram.ui.recyclerview.ChatListItemAnimator;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManagerFixed;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.LinearSmoothScroller;
 import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager.widget.PagerAdapter;
@@ -27180,7 +27181,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 addToPolls(obj, null);
 
-                final boolean canAnimateMessage = a == 0 && obj.shouldAnimateSending() && chatMode != MODE_SCHEDULED && !replyStayKeeps
+                final boolean canAnimateMessage = a == 0 && obj.shouldAnimateSending() && chatMode != MODE_SCHEDULED && !replyStayKeeps && !replyStayGlide
                     && (chatMode != MODE_QUICK_REPLIES || messages.size() + 1 < getMessagesController().config.quickReplyMessagesLimit.get())
                     && (chatMode != MODE_WELCOME_MESSAGES || messages.size() + 1 < getMessagesController().config.ephemeralWelcomeMessagesMax.get());
                 if (canAnimateMessage) {
@@ -27490,6 +27491,9 @@ public class ChatActivity extends BaseFragment implements
                         if (!firstLoading && chatMode != MODE_SCHEDULED) {
                             if (paused) {
                                 scrollToTopOnResume = true;
+                            } else if (replyStayGlide) {
+                                // Reply Without Scrolling: the chat was near its end but not at it; it glides down
+                                replyStayGlideToEnd();
                             } else {
                                 forceScrollToTop = true;
                                 moveScrollToLastMessage(true);
@@ -35581,8 +35585,17 @@ public class ChatActivity extends BaseFragment implements
     private boolean replyStayAtEnd = true;
     /** How many messages just sent from here the last decided batch held (the stock code counts them as unread). */
     private int replyStaySentCount;
-    /** When a send last kept the chat in place, for the sends that scroll down on their own right after sending. */
+    /**
+     * When a send last kept the chat in place or glided it down, for the sends that jump down on their own right after
+     * sending.
+     */
     private long replyStayKeptTime;
+    /**
+     * Whether the last decided send scrolls down from a little above the end: then the list glides down to the new
+     * message instead of jumping there while the bubble flies in from the field (the jump moved the messages already on
+     * screen down while the new one went up).
+     */
+    private boolean replyStayGlide;
     private ReplyStayIndex.Listener replyStayListener;
 
     private boolean replyStayJustKept() {
@@ -35596,6 +35609,7 @@ public class ChatActivity extends BaseFragment implements
      */
     private int replyStayDecide(ArrayList<MessageObject> arr) {
         replyStayAtEnd = true;
+        replyStayGlide = false;
         if (chatMode != MODE_DEFAULT || chatListView == null || chatAdapter == null || chatLayoutManager == null || chatAdapter.isFiltered
             || isInPreviewMode() || isInsideContainer || arr == null || !ReplyWithoutScrolling.isEnabled(currentAccount)) {
             return ReplyStayMath.STOCK;
@@ -35614,10 +35628,24 @@ public class ChatActivity extends BaseFragment implements
         if (sent == null) {
             return ReplyStayMath.STOCK;
         }
-        replyStayAtEnd = forwardEndReached[0] && (replyStayListAtEnd() || !canShowPagedownButton);
+        final boolean listAtEnd = replyStayListAtEnd();
+        replyStayAtEnd = forwardEndReached[0] && (listAtEnd || !canShowPagedownButton);
         final int sourceId = replyStaySourceId(sent);
         final boolean far = sourceId != 0 && replyStayIsFar(sourceId);
         final int decision = ReplyStayMath.decide(sourceId != 0, far, replyStayAtEnd);
+        // near: the newest message is still on screen (from further up the stock jump stays, as a glide would take long)
+        replyStayGlide = replyStayAtEnd && !listAtEnd && !reversed && chatActivityEnterView != null
+            && chatLayoutManager.findFirstVisibleItemPosition() != RecyclerView.NO_POSITION
+            && chatLayoutManager.findFirstVisibleItemPosition() <= getSponsoredMessagesCount();
+        if (replyStayGlide) {
+            replyStayKeptTime = SystemClock.elapsedRealtime();
+            // no bubble flies in from the field (the new message may not be on screen yet), so clear the field now
+            AndroidUtilities.runOnUIThread(() -> {
+                if (chatActivityEnterView != null) {
+                    chatActivityEnterView.startMessageTransition();
+                }
+            });
+        }
         if (decision != ReplyStayMath.STOCK) {
             if (!replyStayAtEnd) {
                 replyStayKeptTime = SystemClock.elapsedRealtime();
@@ -35722,16 +35750,19 @@ public class ChatActivity extends BaseFragment implements
                 }
             });
         }
-        // the keyboard closes with its usual animation, so the next message can be read
-        AndroidUtilities.runOnUIThread(() -> {
-            if (chatActivityEnterView == null || getParentActivity() == null) {
-                return;
-            }
-            if (chatActivityEnterView.isPopupShowing()) {
-                chatActivityEnterView.hidePopup(false);
-            }
-            chatActivityEnterView.closeKeyboard();
-        }, 50);
+        if (!replyStayAtEnd) {
+            // the keyboard closes with its usual animation, so the next message can be read; when the chat scrolls down
+            // as today it stays open, as today (closing it resized the list in the middle of the scroll)
+            AndroidUtilities.runOnUIThread(() -> {
+                if (chatActivityEnterView == null || getParentActivity() == null) {
+                    return;
+                }
+                if (chatActivityEnterView.isPopupShowing()) {
+                    chatActivityEnterView.hidePopup(false);
+                }
+                chatActivityEnterView.closeKeyboard();
+            }, 50);
+        }
         if (decision == ReplyStayMath.STAY_WITH_PLATE) {
             replyStayAttachListener();
             final long dialogId = dialog_id;
@@ -35739,6 +35770,44 @@ public class ChatActivity extends BaseFragment implements
             // after the keyboard has gone, or almost at once without it, as in the concept
             AndroidUtilities.runOnUIThread(() -> ReplyStayIndex.getInstance(account).register(dialogId, sourceId, sent), keyboardWasOpen ? 450 : 20);
         }
+    }
+
+    /**
+     * Scrolls smoothly until the newest message (past sponsored ones, as {@code moveScrollToLastMessage(true)}) sits at
+     * the bottom of the list, where the jump would have put it. It starts once the list has laid out the new message, so
+     * the scroll aims at it and not at the row it pushed up.
+     */
+    private void replyStayGlideToEnd() {
+        if (chatListView == null || chatLayoutManager == null || chatAdapter == null || messages.isEmpty()) {
+            return;
+        }
+        chatListView.stopScroll();
+        canShowPagedownButton = false;
+        updatePagedownButtonVisibility(true);
+        final ChatListRecyclerView listView = chatListView;
+        listView.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                listView.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (chatListView != listView || chatLayoutManager == null || chatAdapter == null || isFinishing()) {
+                    return true;
+                }
+                final int position = Math.min(getSponsoredMessagesCount(), chatAdapter.getItemCount() - 1);
+                if (position < 0) {
+                    return true;
+                }
+                final LinearSmoothScroller scroller = new LinearSmoothScroller(listView.getContext()) {
+                    @Override
+                    protected int getVerticalSnapPreference() {
+                        return SNAP_TO_END;
+                    }
+                };
+                scroller.setTargetPosition(position);
+                chatLayoutManager.startSmoothScroll(scroller);
+                return true;
+            }
+        });
+        listView.invalidate();
     }
 
     private boolean replyStayCanShowPlates() {
