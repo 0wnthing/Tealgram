@@ -91,6 +91,7 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     private boolean pinned;
     private boolean closing;
     private boolean opening;
+    private boolean destroyed;
     private ValueAnimator appearAnimator;
 
     // the card's drag
@@ -246,6 +247,7 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
         cancelFlip();
         final float fromAppear = appear;
         final float fromCard = current.getAlpha();
+        final float fromSpare = spare.getAlpha();
         final float fromRow = row.getAlpha();
         final ValueAnimator animator = ValueAnimator.ofFloat(1f, 0f);
         animator.setDuration(220);
@@ -254,7 +256,7 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
             final float t = (float) a.getAnimatedValue();
             appear = fromAppear * t;
             current.setAlpha(fromCard * t);
-            spare.setAlpha(spare.getAlpha() * t);
+            spare.setAlpha(fromSpare * t);
             current.setScaleX(0.94f + 0.06f * t);
             current.setScaleY(0.94f + 0.06f * t);
             row.setAlpha(fromRow * t);
@@ -336,8 +338,13 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
         }
     }
 
+    boolean isDestroyed() {
+        return destroyed;
+    }
+
     /** Ends at once: previews destroyed. The panel itself is removed by the caller. */
     void destroy() {
+        destroyed = true;
         closing = true;
         interactive = false;
         cancelPrepare();
@@ -349,6 +356,14 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
             preview.destroy();
         }
         previews.clear();
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
+        if (blur != null && !blur.isRecycled()) {
+            // onDraw skips a recycled picture; the panel is removed right after this
+            blur.recycle();
+        }
     }
 
     // endregion
@@ -643,6 +658,11 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     /** One preview per step, when nothing moves: the selected chat's, then the next and the previous chat's. */
     private void prepareStep() {
         if (closing || opening || getParent() == null) {
+            return;
+        }
+        if (!pinned) {
+            // the pulling finger still holds the chat: building a chat screen now (50-150 ms) would stall the rubber
+            // band, and the pull may still be taken back. setPinned starts the builds.
             return;
         }
         if (isBusy()) {

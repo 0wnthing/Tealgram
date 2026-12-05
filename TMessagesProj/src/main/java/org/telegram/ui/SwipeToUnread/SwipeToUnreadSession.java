@@ -69,6 +69,9 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
 
         Theme.ResourcesProvider getResourcesProvider();
 
+        /** The chat is resumed (on screen, not under another screen, the app in the foreground). */
+        boolean isResumed();
+
         /** Opens the chat in place of this one; false if it can't be opened (an alert may be shown). */
         boolean openCandidate(SwipeToUnreadCandidate candidate);
 
@@ -83,6 +86,9 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
     private long candidatesTime;
     @Nullable
     private SwipeToUnreadPanel panel;
+    /** A panel still fading out after a dismiss (it is ended at once if a new one comes up meanwhile). */
+    @Nullable
+    private SwipeToUnreadPanel closingPanel;
     private boolean destroyed;
 
     public SwipeToUnreadSession(int account, Host host) {
@@ -134,7 +140,8 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
             return;
         }
         if (state == STATE_IDLE) {
-            if (dragging && progress >= 1f && !candidates.isEmpty() && SwipeToUnread.isEnabled(account)) {
+            // not while paused: the panel would come up over another screen (or after onHostPause took it down)
+            if (dragging && progress >= 1f && !candidates.isEmpty() && host.isResumed() && SwipeToUnread.isEnabled(account)) {
                 beginTracking();
             }
         } else if (state == STATE_TRACKING) {
@@ -171,6 +178,9 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
         if (container == null || host.getFragment().getParentActivity() == null || container.getWidth() <= 0) {
             return;
         }
+        // pulled back under the margin and over the threshold again: the old panel (and its previews) ends now, so it is
+        // neither drawn into the new picture nor kept alongside the new panel
+        finishClosingPanel();
         // the picture under the panel: the chat as it is now, blurred (DialogsActivity's preview does the same)
         Bitmap blur = null;
         try {
@@ -195,6 +205,13 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
         return state == STATE_OPENING;
     }
 
+    /** The chat's size or orientation changed: the panel's picture, insets and previews are stale, so it goes. */
+    public void onHostConfigurationChanged() {
+        if (state == STATE_TRACKING || state == STATE_PINNED) {
+            dismiss(false);
+        }
+    }
+
     /** The chat was paused (another screen, the app in the background): the panel goes, unless it is opening a chat. */
     public void onHostPause() {
         if (state == STATE_TRACKING || state == STATE_PINNED) {
@@ -212,13 +229,29 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
             return;
         }
         if (animated && panel.getParent() != null) {
+            finishClosingPanel();
+            closingPanel = panel;
             panel.animateOut(() -> removePanel(panel));
         } else {
             removePanel(panel);
         }
     }
 
+    private void finishClosingPanel() {
+        final SwipeToUnreadPanel closing = closingPanel;
+        closingPanel = null;
+        if (closing != null) {
+            removePanel(closing);
+        }
+    }
+
     private void removePanel(SwipeToUnreadPanel panel) {
+        if (closingPanel == panel) {
+            closingPanel = null;
+        }
+        if (panel.isDestroyed()) {
+            return;
+        }
         panel.destroy();
         AndroidUtilities.removeFromParent(panel);
         host.onPreviewDestroyed();
@@ -228,6 +261,8 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
     public void destroy() {
         destroyed = true;
         dismiss(false);
+        // a panel still fading out goes with the chat, previews included, not 220 ms after it
+        finishClosingPanel();
     }
 
     // region SwipeToUnreadPanel.Delegate
@@ -254,6 +289,16 @@ public final class SwipeToUnreadSession implements SwipeToUnreadPanel.Delegate {
     @Override
     public void onPanelDismiss() {
         if (state == STATE_PINNED) {
+            dismiss(true);
+        }
+    }
+
+    /**
+     * A new gesture began on the chat (its first finger down). A panel still waiting for the pulling finger to lift
+     * missed that lift (the pull was reset under it): left up, it would stand over the chat without taking touches.
+     */
+    public void onNewGesture() {
+        if (state == STATE_TRACKING) {
             dismiss(true);
         }
     }

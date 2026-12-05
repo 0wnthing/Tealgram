@@ -2893,7 +2893,7 @@ public class ChatActivity extends BaseFragment implements
 
         transitionAnimationGlobalIndex = NotificationCenter.getGlobalInstance().setAnimationInProgress(transitionAnimationGlobalIndex, new int[0]);
 
-        if (currentUser != null && Build.VERSION.SDK_INT < 23) {
+        if (currentUser != null && Build.VERSION.SDK_INT < 23 && !isOffscreenPreview()) {
             MediaController.getInstance().startMediaObserver();
         }
 
@@ -3127,7 +3127,8 @@ public class ChatActivity extends BaseFragment implements
         }
         newsPreviewMessage = null;
         // Any other chat screen (not a thread's) ends a visit an earlier one had.
-        if (chatMode == MODE_DEFAULT && !isThreadChat()) org.telegram.messenger.FeedReports.openChat(currentAccount, this);
+        // a Swipe to Unread preview is not a screen of its own: the chat under it stays the latest for the feed's visits
+        if (chatMode == MODE_DEFAULT && !isThreadChat() && !isOffscreenPreview()) org.telegram.messenger.FeedReports.openChat(currentAccount, this);
         if (feedOpenPost != null) org.telegram.messenger.FeedReports.event(currentAccount, feedOpenPost);
         feedOpenPost = null; // once: a tablet's layout change runs onFragmentCreate again
         if (chatMode != MODE_PINNED && !forceHistoryEmpty) {
@@ -3153,7 +3154,7 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
             }
-            if (AndroidUtilities.isTablet() && !isComments) {
+            if (AndroidUtilities.isTablet() && !isComments && !isOffscreenPreview()) {
                 getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), false);
             }
 
@@ -3455,10 +3456,10 @@ public class ChatActivity extends BaseFragment implements
 
         getNotificationCenter().removeObserver(this, NotificationCenter.closeChats);
 
-        if (chatMode == 0 && AndroidUtilities.isTablet()) {
+        if (chatMode == 0 && AndroidUtilities.isTablet() && !isOffscreenPreview()) {
             getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), true);
         }
-        if (currentUser != null) {
+        if (currentUser != null && !isOffscreenPreview()) {
             MediaController.getInstance().stopMediaObserver();
         }
 
@@ -18632,6 +18633,9 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (swipeToUnread != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                swipeToUnread.onNewGesture();
+            }
             if (swipeToUnread != null && swipeToUnread.getState() >= SwipeToUnreadSession.STATE_PINNED) {
                 // Swipe to Unread Chats: the panel over the chat takes every touch, none of the chat's own handling
                 return super.dispatchTouchEvent(ev);
@@ -32185,6 +32189,10 @@ public class ChatActivity extends BaseFragment implements
             visibleDialog.dismiss();
         }
         closeMenu();
+        if (swipeToUnread != null) {
+            // Swipe to Unread Chats: the panel's picture, insets and previews were made for the old size
+            swipeToUnread.onHostConfigurationChanged();
+        }
 
         if (!AndroidUtilities.isTablet()) {
             if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -34996,6 +35004,20 @@ public class ChatActivity extends BaseFragment implements
     /** This chat was opened from the panel: it fades in over the card that grew into it. */
     private boolean fromSwipeToUnreadTransition;
 
+    /**
+     * A Swipe to Unread Chats live preview (a chat drawn inside the panel's card, never resumed). It leaves alone what
+     * belongs to the screen the user is on: the feed's latest screen, the tablet list's opened chat, the screenshot
+     * observer.
+     */
+    protected boolean isOffscreenPreview() {
+        return false;
+    }
+
+    /** The panel of unread chats is over this chat (it covers the messages). */
+    public boolean isSwipeToUnreadShowing() {
+        return swipeToUnread != null && swipeToUnread.isShowing();
+    }
+
     /** This chat may show the panel: a chat screen of its own, the feature on, no keyboard or emoji panel open. */
     private boolean swipeToUnreadAllowed() {
         if (chatMode != MODE_DEFAULT || isInPreviewMode() || isInsideContainer || inBubbleMode || isReport() || isComments) {
@@ -35020,6 +35042,11 @@ public class ChatActivity extends BaseFragment implements
             return swipeToUnreadPull;
         }
         swipeToUnreadPull = false;
+        if (chatListView == null || chatListView.getScrollState() != RecyclerView.SCROLL_STATE_DRAGGING) {
+            // a fling that ends at the bottom is no pull (the stock check below says so too): don't read the chat
+            // lists on every one of its frames
+            return false;
+        }
         if (!swipeToUnreadAllowed()) {
             return false;
         }
@@ -35040,7 +35067,9 @@ public class ChatActivity extends BaseFragment implements
             return false;
         }
         if (first.topic != null) {
-            pullingDownDrawable.updateTopic();
+            // the panel's first topic, not the stock pull's next one (they can differ, or the stock one can be none and
+            // leave the "no unread topics" stub under the panel's words)
+            pullingDownDrawable.updateTopic(first.topic);
             pullingDownDrawable.setSwipeToUnread(first.title);
         } else {
             pullingDownDrawable.updateSwipeToUnread(first.dialogId, first.avatarObject(), first.title, first.unreadCount);
@@ -35113,11 +35142,13 @@ public class ChatActivity extends BaseFragment implements
             }
 
             @Override
+            public boolean isResumed() {
+                return !paused && !isFinishing();
+            }
+
+            @Override
             public void onPreviewDestroyed() {
-                // a previewed private chat stops the screenshot observer when it goes; this chat may still need it
-                if (currentUser != null && !isFinishing()) {
-                    MediaController.getInstance().startMediaObserver();
-                }
+                // nothing: previews leave the screenshot observer alone (isOffscreenPreview)
             }
         };
     }
