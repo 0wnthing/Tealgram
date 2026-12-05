@@ -4803,7 +4803,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             "Make Memory Dump",
                             ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2",
                             org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe",
-                            org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats"
+                            org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats",
+                            org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled() ? "Enable Customize Screenshot" : "Disable Customize Screenshot"
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5107,6 +5108,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 final boolean disable = !org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled();
                                 org.telegram.ui.SwipeToUnread.SwipeToUnread.setLocallyDisabled(disable);
                                 BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Swipe to Unread Chats is off" : "Swipe to Unread Chats is on").show();
+                            } else if (which == 41) {
+                                // Customize Screenshot's local switch: read at each screenshot of a chat
+                                final boolean disable = !org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled();
+                                org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.setLocallyDisabled(disable);
+                                BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Customize Screenshot is off" : "Customize Screenshot is on").show();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);

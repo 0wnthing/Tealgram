@@ -2598,6 +2598,16 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     }
 
+    /** The comment typed under the chats, or null when there is none (the field is hidden or empty). */
+    protected CharSequence getCommentText() {
+        return frameLayout2 != null && frameLayout2.getTag() != null && commentTextView != null && commentTextView.length() > 0 ? commentTextView.getText() : null;
+    }
+
+    /** How many messages a send makes in each chat, for the price on the send button. */
+    protected int getSendingMessagesCount() {
+        return sendingMessageObjects == null ? 1 : sendingMessageObjects.size();
+    }
+
     protected boolean doSend(LongSparseArray<TLRPC.Dialog> dids, TLRPC.TL_forumTopic topic) {
         return false;
     }
@@ -2862,7 +2872,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         if (selectedDialogs.size() == 0) {
             showCommentTextView(false);
         } else {
-            int messagesCount = sendingMessageObjects == null ? 1 : sendingMessageObjects.size();
+            int messagesCount = getSendingMessagesCount();
             if (frameLayout2.getTag() != null && commentTextView.length() > 0) {
                 messagesCount++;
             }

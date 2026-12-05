@@ -32,7 +32,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.MessageDrawable;
+import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.Stories.recorder.PreviewView;
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 

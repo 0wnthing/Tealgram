@@ -145,6 +145,9 @@ public class AppGlobalConfig {
     // Swipe to Unread Chats (ui/SwipeToUnread): true and pulling up at the end of a chat is the stock pull to the next
     // unread channel or topic again, read at the start of every pull.
     public final ConfigBoolean swipeToUnreadKillswitch = ConfigBoolean.builder().name("android_killswitch_disable_swipe_to_unread").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
+    // Customize Screenshot (ui/CustomizeScreenshot): true and a screenshot of a chat no longer offers "Customize", read
+    // at each screenshot.
+    public final ConfigBoolean customizeScreenshotKillswitch = ConfigBoolean.builder().name("android_killswitch_disable_customize_screenshot").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
 
     public final ConfigBoolean disableBlurInLightTheme = ConfigBoolean.builder().name("android_disable_blur_in_light_theme").build(registry);
     public final ConfigBoolean disableBlurInDarkTheme = ConfigBoolean.builder().name("android_disable_blur_in_dark_theme").build(registry);

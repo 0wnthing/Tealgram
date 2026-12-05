@@ -819,6 +819,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return false;
         }
 
+        /** Text can be selected in every message, without the selected look (Customize Screenshot's editor). */
+        default boolean isTextSelectionAlwaysOn() {
+            return false;
+        }
+
         default void needReloadPolls() {
 
         }
@@ -4901,7 +4906,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return false;
         }
 
-        if ((!drawSelectionBackground && currentMessagesGroup == null) || (currentMessagesGroup != null && !delegate.hasSelectedMessages())) {
+        if (!delegate.isTextSelectionAlwaysOn() && ((!drawSelectionBackground && currentMessagesGroup == null) || (currentMessagesGroup != null && !delegate.hasSelectedMessages()))) {
             return false;
         }
 
