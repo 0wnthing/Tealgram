@@ -274,6 +274,7 @@ import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.ProfileMusicView;
 import org.telegram.ui.ProfileV2.ProfileGiftOrbitsView;
 import org.telegram.ui.ProfileV2.ProfileCardStyle;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.ProfileV2.ProfileV2;
 import org.telegram.ui.ProfileV2.ProfileMusicDance;
 import org.telegram.ui.ProfileV2.ProfileGiftGlints;
@@ -1820,7 +1821,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (!isProfileV2 || !hasColorById && hasColorAnimated.get() <= 0f) {
                 return 0f;
             }
-            return gradientProgress() * (1f - mediaHeaderAnimationProgress);
+            return gradientProgress();
         }
 
         /** The cards' style over this page's color (iOS's {@code ProfileCardStyle}): from the gradient's edge, which the cards lie on. */
@@ -1842,7 +1843,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         /** Whether a colored page's backdrop is drawn now: the rows' and the media's views draw it under their cards. */
         boolean isPageColored() {
-            return isProfileV2 && (hasColorById || hasColorAnimated.get() > 0f) && mediaHeaderAnimationProgress < 1f;
+            return isProfileV2 && (hasColorById || hasColorAnimated.get() > 0f);
         }
 
         private final Paint pagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1909,6 +1910,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
             pageWasColored = colored;
             updateCellsColorProgress(getPageColorProgress());
+            updateHeaderFadeColor();
         }
 
         private final Paint gapPaint = new Paint();
@@ -6575,9 +6577,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (mediaProgress > 0f) {
                 // going over to the media: the rows above them fade into the background of the pages
                 final float mediaTop = mediaProgress < 1f ? listView.getY() + sharedMediaLayout.getY() : Float.MAX_VALUE;
-                captureFillPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
-                captureFillPaint.setAlpha((int) (255 * mediaProgress));
-                c.drawRect(p.left, p.top, p.right, Math.min(p.bottom, mediaTop), captureFillPaint);
+                final float fillBottom = Math.min(p.bottom, mediaTop);
+                if (topView.isPageColored() && ViewPositionWatcher.computeRectInParent(topView, root, captureViewRect)) {
+                    // Profile v2: a colored page's backdrop goes on over the media, the glass of their header is tinted by it
+                    final float x = captureViewRect.left, y = captureViewRect.top;
+                    final int restore = c.saveLayerAlpha(p.left, p.top, p.right, fillBottom, (int) (255 * mediaProgress));
+                    c.translate(x, y);
+                    topView.drawPageBackdrop(c, null, p.left - x, p.top - y, p.right - x, fillBottom - y, false);
+                    c.restoreToCount(restore);
+                } else {
+                    captureFillPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+                    captureFillPaint.setAlpha((int) (255 * mediaProgress));
+                    c.drawRect(p.left, p.top, p.right, fillBottom, captureFillPaint);
+                }
             }
             sharedMediaLayout.capturePages(c, p, root);
             captureHeaderImage(avatarGooey, c, p, root);
@@ -6702,7 +6714,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     /** 0 over the profile's own header (colored, the photo), 1 where the header is the glass of the simple screens. */
     private float getHeaderSimpleFactor() {
-        return Math.max(headerBlurFactor, mediaHeaderAnimationProgress);
+        return Math.max(headerBlurFactor, getMediaHeaderColorProgress());
+    }
+
+    /**
+     * Profile v2: a colored profile stays colored over the media too (the page's backdrop under the pages, the glass of their
+     * header tinted by it), so the header's texts and icons stay the colored header's white instead of the simple screens'.
+     */
+    private boolean mediaKeepsPageColor() {
+        return isProfileV2 && topView != null && topView.hasColorById;
+    }
+
+    /** How far the header's colors have gone over to the simple screens' as the media take the screen. */
+    private float getMediaHeaderColorProgress() {
+        return mediaKeepsPageColor() ? 0f : mediaHeaderAnimationProgress;
     }
 
     /** The glass of the action buttons, the music pills and the header's buttons. */
@@ -8545,7 +8570,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateHeaderBlur();
             if (onlineTextView != null && !isPulledDown) {
                 // the status turns into the counter of the media on the header of the media
-                onlineTextView.setTextColor(ColorUtils.blendARGB(getStatusTextColor(), getThemedColor(Theme.key_player_actionBarSubtitle), value));
+                onlineTextView.setTextColor(ColorUtils.blendARGB(getStatusTextColor(), getThemedColor(Theme.key_player_actionBarSubtitle), getMediaHeaderColorProgress()));
             }
             updateHeaderBlurViews();
             if (storyView != null) {
@@ -8556,25 +8581,27 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
             topView.invalidate();
 
+            // a colored page keeps the colored header's colors over the media
+            final float colorValue = getMediaHeaderColorProgress();
             int color1 = peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title);
             int color2 = getThemedColor(Theme.key_player_actionBarTitle);
-            int c = AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f);
+            int c = AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f);
             nameTextView.setTextColor(c);
             if (lockIconDrawable != null) {
                 lockIconDrawable.setColorFilter(peerColor != null ? Color.WHITE : c, PorterDuff.Mode.MULTIPLY);
             }
             if (scamDrawable != null) {
                 color1 = getThemedColor(Theme.key_avatar_subtitleInProfileBlue);
-                scamDrawable.setColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f));
+                scamDrawable.setColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f));
             }
 
             color1 = peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon);
             color2 = getThemedColor(Theme.key_actionBarActionModeDefaultIcon);
-            actionBar.setItemsColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), false);
+            actionBar.setItemsColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), false);
 
             color1 = peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue);
             color2 = getThemedColor(Theme.key_actionBarActionModeDefaultSelector);
-            actionBar.setItemsBackgroundColor(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), false);
+            actionBar.setItemsBackgroundColor(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), false);
 
             topView.invalidate();
             // the icons of the header's buttons are the glass header's, see updateHeaderButtonsColors
@@ -8582,19 +8609,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (verifiedDrawable != null) {
                 color1 = peerColor != null ? Theme.adaptHSV(ColorUtils.blendARGB(peerColor.getColor2(), peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), .4f), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f) : getThemedColor(Theme.key_profile_verifiedBackground);
                 color2 = getThemedColor(Theme.key_player_actionBarTitle);
-                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             if (verifiedCheckDrawable != null) {
                 color1 = peerColor != null ? Color.WHITE : dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedCheck));
                 color2 = getThemedColor(Theme.key_windowBackgroundWhite);
-                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             if (premiumStarDrawable != null) {
                 color1 = dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedBackground));
                 color2 = dontApplyPeerColor(getThemedColor(Theme.key_player_actionBarTitle));
-                premiumStarDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, value, 1.0f), PorterDuff.Mode.MULTIPLY);
+                premiumStarDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, colorValue, 1.0f), PorterDuff.Mode.MULTIPLY);
             }
 
             updateEmojiStatusDrawableColor();
@@ -8613,6 +8640,28 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     /* The header of the media: glass over the pages */
 
     private View headerFadeView;
+    /** The overlay of the header's blurs: the screen's background, or a colored page's top color as far as it shows. */
+    private GlassSourceColor headerFadeColor;
+
+    private void updateHeaderFadeColor() {
+        if (headerFadeColor == null || topView == null) {
+            return;
+        }
+        final int background = getBaseSimpleGlass().getBackgroundSourceColor();
+        final float progress = topView.getPageColorProgress();
+        // the page's gradient at the top of the screen: between its centre (at the photo) and its edge
+        final int pageTop = ColorUtils.blendARGB(topView.color2, topView.color1, 0.4f);
+        final int color = progress > 0f ? ColorUtils.blendARGB(background, pageTop | 0xFF000000, progress) : background;
+        if (headerFadeColor.getColor() != color) {
+            headerFadeColor.setColor(color);
+            if (headerFadeView != null) {
+                headerFadeView.invalidate();
+            }
+            if (headerBlurView != null) {
+                headerBlurView.invalidate();
+            }
+        }
+    }
 
     /**
      * The header of the profile: glass back (QR on the main tab) button and the glass pill of the buttons,
@@ -8786,10 +8835,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return true;
         });
         sharedMediaLayout.addPagesOverlay(headerFadeView, 0);
-        headerFadeView.setBackground(glass.createActionBarFadeDrawable(headerFadeView));
+        // Profile v2: the blur's overlay takes a colored page's color, see updateHeaderFadeColor
+        headerFadeColor = new GlassSourceColor();
+        headerFadeColor.setColor(glass.getBackgroundSourceColor());
+        headerFadeView.setBackground(BaseFragmentSimpleGlass.createActionBarFadeDrawable(glassEngine, glass.getFadeBlurredSource(), headerFadeColor, headerFadeView));
         // the progressive blur of the simple screens over the rows, under the name and the buttons
         headerBlurView = new View(getContext());
-        headerBlurView.setBackground(glass.createActionBarFadeDrawable(headerBlurView));
+        headerBlurView.setBackground(BaseFragmentSimpleGlass.createActionBarFadeDrawable(glassEngine, glass.getFadeBlurredSource(), headerFadeColor, headerBlurView));
+        updateHeaderFadeColor();
         contentView.addView(headerBlurView, contentView.indexOfChild(avatarContainer2), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
         glassEngine.addScrolledView(listView);
         sharedMediaLayout.setPagesGlassEngine(glassEngine);
@@ -12187,9 +12240,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             verifiedCheckDrawable = Theme.profile_verifiedCheckDrawable.getConstantState().newDrawable().mutate();
             if (peerColor != null) {
                 int color = Theme.adaptHSV(peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f);
-                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
                 color = Color.WHITE;
-                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_windowBackgroundWhite), mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+                verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color, getThemedColor(Theme.key_windowBackgroundWhite), getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
             }
             verifiedCrossfadeDrawable = new CrossfadeDrawable(
                     new CombinedDrawable(verifiedDrawable, verifiedCheckDrawable),
@@ -12275,14 +12328,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (peerColor != null) {
             fromColor = ColorUtils.blendARGB(peerColor.getStoryColor1(Theme.isCurrentThemeDark()), 0xFFFFFFFF, 0.25f);
         } else {
-            fromColor = AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress, 1.0f);
+            fromColor = AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress(), 1.0f);
         }
-        final int color = ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0xffffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), Math.max(mediaHeaderAnimationProgress, headerBlurFactor));
+        final int color = ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0xffffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), Math.max(getMediaHeaderColorProgress(), headerBlurFactor));
         if (emojiStatusDrawable != null) {
             emojiStatusDrawable.setColor(color);
         }
         if (botVerificationDrawable != null) {
-            botVerificationDrawable.setColor(ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0x99ffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress));
+            botVerificationDrawable.setColor(ColorUtils.blendARGB(ColorUtils.blendARGB(fromColor, 0x99ffffff, progress), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress()));
         }
         animatedStatusView.setColor(color);
         lastEmojiStatusProgress = progress;
@@ -12940,21 +12993,21 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             showStatusButton.setBackgroundColor(ColorUtils.blendARGB(Theme.multAlpha(Theme.adaptHSV(actionBarBackgroundColor, +0.18f, -0.1f), 0.5f), 0x23ffffff, currentExpandAnimatorValue));
         }
         if (actionBar != null) {
-            actionBar.setItemsColor(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), mediaHeaderAnimationProgress), false);
-            actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue), getThemedColor(Theme.key_actionBarActionModeDefaultSelector), mediaHeaderAnimationProgress), false);
+            actionBar.setItemsColor(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_actionBarDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), getMediaHeaderColorProgress()), false);
+            actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(peerColor != null ? Theme.ACTION_BAR_WHITE_SELECTOR_COLOR : peerColor != null ? 0x20ffffff : getThemedColor(Theme.key_avatar_actionBarSelectorBlue), getThemedColor(Theme.key_actionBarActionModeDefaultSelector), getMediaHeaderColorProgress()), false);
         }
         if (verifiedDrawable != null) {
             final int color1 = peerColor != null ? Theme.adaptHSV(ColorUtils.blendARGB(peerColor.getColor2(), peerColor.hasColor6(Theme.isCurrentThemeDark()) ? peerColor.getColor5() : peerColor.getColor3(), .4f), +.1f, Theme.isCurrentThemeDark() ? -.1f : -.08f) : getThemedColor(Theme.key_profile_verifiedBackground);
             final int color2 = getThemedColor(Theme.key_player_actionBarTitle);
-            verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+            verifiedDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
         }
         if (verifiedCheckDrawable != null) {
             final int color1 = peerColor != null ? Color.WHITE : dontApplyPeerColor(getThemedColor(Theme.key_profile_verifiedCheck));
             final int color2 = getThemedColor(Theme.key_windowBackgroundWhite);
-            verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, mediaHeaderAnimationProgress, 1.0f), PorterDuff.Mode.MULTIPLY);
+            verifiedCheckDrawable.setColorFilter(AndroidUtilities.getOffsetColor(color1, color2, getMediaHeaderColorProgress(), 1.0f), PorterDuff.Mode.MULTIPLY);
         }
         if (nameTextView != null) {
-            nameTextView.setTextColor(ColorUtils.blendARGB(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title), getThemedColor(Theme.key_player_actionBarTitle), mediaHeaderAnimationProgress), Color.WHITE, currentExpandAnimatorValue));
+            nameTextView.setTextColor(ColorUtils.blendARGB(ColorUtils.blendARGB(peerColor != null ? Color.WHITE : getThemedColor(Theme.key_profile_title), getThemedColor(Theme.key_player_actionBarTitle), getMediaHeaderColorProgress()), Color.WHITE, currentExpandAnimatorValue));
         }
         if (autoDeletePopupWrapper != null && autoDeletePopupWrapper.textView != null) {
             autoDeletePopupWrapper.textView.invalidate();
@@ -16710,7 +16763,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         if (actionBar != null && actionBar.isActionModeShowed()) {
             color = getThemedColor(Theme.key_actionBarActionModeDefault);
-        } else if (mediaHeaderVisible || headerBlurFactor > 0.5f) {
+        } else if (mediaHeaderVisible && !mediaKeepsPageColor() || headerBlurFactor > 0.5f) {
             color = getThemedColor(Theme.key_windowBackgroundWhite);
         } else if (peerColor != null) {
             color = peerColor.getBgColor2(Theme.isCurrentThemeDark());
@@ -17931,7 +17984,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (blurredView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && blurredView.getForeground() instanceof ColorDrawable) {
                 ((ColorDrawable) blurredView.getForeground()).setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 100));
             }
-            final float value = mediaHeaderAnimationProgress;
+            final float value = getMediaHeaderColorProgress();
             if (premiumStarDrawable != null) {
                 lastExtraColors[6] = setFilterIfChanged(premiumStarDrawable, AndroidUtilities.getOffsetColor(getThemedColor(Theme.key_profile_verifiedBackground), getThemedColor(Theme.key_player_actionBarTitle), value, 1.0f), lastExtraColors[6], PorterDuff.Mode.MULTIPLY);
             }

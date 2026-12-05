@@ -165,8 +165,11 @@ Two deliberate departures from iOS, asked for on Android.
     background, by the sections' decoration as the corners of the cards (`RecyclerListView.SectionsBackdrop`, which
     `BitmapSectionsItemDecoration` draws instead of its corner bitmaps and background rectangles while it is active),
     and into the glass's capture, so the glass over the page (the tabs, the header's buttons) is tinted by it.
-  - It fades with the gradient (the open from a chat's avatar, a colour that comes or goes) and as the media take the
-    screen, where the header turns into the simple screens' glass on the page's standard background, as before.
+  - It fades with the gradient (the open from a chat's avatar, a colour that comes or goes). It stays as the media take
+    the screen (the stories, the posts, the gifts): the pages are on it, and the progressive blur of their header blurs it
+    and is tinted with the page's colour (`headerFadeColor`, `updateHeaderFadeColor`) instead of the theme's; the name, the
+    counter and the header's icons stay the coloured header's white (`getMediaHeaderColorProgress`), so nothing switches
+    as the media come, only the blur fades in.
   - **The collapse**: a coloured profile keeps its colour as the header collapses (the header's simple glass would put a
     plain band over a coloured page); the rows go under the coloured bar, the name and the icons stay white.
   - Without a colour, and with Profile v2 off, nothing changes: the sections draw their bitmaps over the grey page.

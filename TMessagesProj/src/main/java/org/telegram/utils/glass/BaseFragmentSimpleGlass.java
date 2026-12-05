@@ -153,6 +153,17 @@ public class BaseFragmentSimpleGlass {
 
 
 
+    /** The blurred capture the fade drawables show, for a fade of {@link #createActionBarFadeDrawable(GlassEngine, GlassSource, GlassSourceColor, View)} of another color. */
+    @NonNull
+    public GlassSource getFadeBlurredSource() {
+        return glassSourceForFadeDrawable;
+    }
+
+    /** The screen's background color, the overlay of the fade drawables. */
+    public int getBackgroundSourceColor() {
+        return glassBackgroundSourceColor.getColor();
+    }
+
     @NonNull
     public Drawable createActionBarFadeDrawable(View view) {
         return createActionBarFadeDrawable(glassEngine, glassSourceForFadeDrawable, glassBackgroundSourceColor, view);
