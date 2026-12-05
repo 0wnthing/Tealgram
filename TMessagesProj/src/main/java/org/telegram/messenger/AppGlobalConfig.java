@@ -136,6 +136,10 @@ public class AppGlobalConfig {
     // without DRED, sending and receiving) and the weights are not downloaded.
     public final ConfigBoolean callDredKillswitch = ConfigBoolean.builder().name("android_killswitch_disable_call_dred").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
 
+    // Profile v2 (the gifts' orbits around the avatar, ui/ProfileV2): true and every profile draws today's gifts instead,
+    // read at each profile open. Telegram-iOS's switch is ios_killswitch_disable_profile_v2.
+    public final ConfigBoolean profileV2Killswitch = ConfigBoolean.builder().name("android_killswitch_disable_profile_v2").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
+
     public final ConfigBoolean disableBlurInLightTheme = ConfigBoolean.builder().name("android_disable_blur_in_light_theme").build(registry);
     public final ConfigBoolean disableBlurInDarkTheme = ConfigBoolean.builder().name("android_disable_blur_in_dark_theme").build(registry);
 

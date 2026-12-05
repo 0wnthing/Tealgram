@@ -1618,6 +1618,13 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         delegate = videoPlayerDelegate;
     }
 
+    private boolean profileMusicTap;
+
+    /** The music player: its decoded audio feeds Profile v2's beat analysis while a profile listens. Before the player is created. */
+    public void setProfileMusicTap(boolean profileMusicTap) {
+        this.profileMusicTap = profileMusicTap;
+    }
+
     public void setAudioVisualizerDelegate(AudioVisualizerDelegate audioVisualizerDelegate) {
         this.audioVisualizerDelegate = audioVisualizerDelegate;
     }
@@ -1833,13 +1840,18 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 @NonNull Context context,
                 boolean enableFloatOutput,
                 boolean enableAudioTrackPlaybackParams) {
-            return new DefaultAudioSink.Builder(context)
+            final AudioSink sink = new DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(new AudioProcessor[]{
                             new TeeAudioProcessor(new VisualizerBufferSink())
                     })
                     .build();
+            // Profile v2: the music's beat is analysed from what this player decodes (no second decode).
+            if (profileMusicTap) {
+                return new org.telegram.ui.ProfileV2.ProfileMusicTapSink(sink);
+            }
+            return sink;
         }
     }
 

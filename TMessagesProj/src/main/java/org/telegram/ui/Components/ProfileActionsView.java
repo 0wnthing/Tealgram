@@ -140,6 +140,19 @@ public class ProfileActionsView extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 
+    /** Drawn over each button's glass (Profile v2: the gifts' glints on the edges). */
+    public interface GlassOverlay {
+        void drawOver(View view, Canvas canvas, RectF rect, float radius, float alpha);
+    }
+
+    @Nullable
+    private GlassOverlay glassOverlay;
+
+    public void setGlassOverlay(@Nullable GlassOverlay overlay) {
+        glassOverlay = overlay;
+        invalidate();
+    }
+
     /** The buttons on glass, see {@link ProfileButtonsGlass#actionsFactory}. */
     public void setGlassFactory(@Nullable BlurredBackgroundDrawableViewFactory factory) {
         glassFactory = factory;
@@ -305,6 +318,9 @@ public class ProfileActionsView extends View {
             );
             if (glassFactory != null) {
                 drawGlass(canvas, AndroidUtilities.rectTmp, r, action.getAlpha() * alphaFraction1);
+                if (glassOverlay != null) {
+                    glassOverlay.drawOver(this, canvas, AndroidUtilities.rectTmp, r, action.getAlpha() * alphaFraction1);
+                }
                 continue;
             }
             int wasAlpha = paint.getAlpha();
@@ -322,6 +338,9 @@ public class ProfileActionsView extends View {
                 shaderPaint.setAlpha(wasAlpha2);
             }
             paint.setAlpha(wasAlpha);
+            if (glassOverlay != null) {
+                glassOverlay.drawOver(this, canvas, AndroidUtilities.rectTmp, r, action.getAlpha() * alphaFraction1);
+            }
         }
         hideUnusedGlass();
 
