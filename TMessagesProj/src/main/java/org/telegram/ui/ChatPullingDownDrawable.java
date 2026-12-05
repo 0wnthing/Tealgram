@@ -33,6 +33,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -89,6 +90,9 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
 
     boolean recommendedChannel;
     boolean drawFolderBackground;
+    // Swipe to Unread Chats (ui/SwipeToUnread): the capsule shows the first chat of the panel's row, any kind of chat
+    private boolean swipeToUnread;
+    private CharSequence swipeToUnreadTitle;
     private final boolean isTopic;
     Runnable onAnimationFinishRunnable;
     public long nextDialogId;
@@ -137,6 +141,10 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
             updateDialog();
             return;
         }
+        if (swipeToUnread) {
+            swipeToUnread = false;
+            lastWidth = 0;
+        }
 
         nextDialogId = -chat.id;
         drawFolderBackground = params[0] == 1;
@@ -159,6 +167,10 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
     }
 
     public void updateDialog() {
+        if (swipeToUnread) {
+            swipeToUnread = false;
+            lastWidth = 0;
+        }
         recommendedChannel = false;
         nextTopic = null;
         TLRPC.Dialog dialog = getNextUnreadDialog(currentDialog, folderId, filterId, true, params);
@@ -187,13 +199,21 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
     }
 
     public void updateTopic() {
+        updateTopic(getNextUnreadTopic(-currentDialog));
+    }
+
+    /** The capsule shows {@code topic} (null: the "no unread topics" stub). Swipe to Unread Chats passes its own first. */
+    public void updateTopic(TLRPC.TL_forumTopic topic) {
+        if (swipeToUnread) {
+            swipeToUnread = false;
+            lastWidth = 0;
+        }
         recommendedChannel = false;
         drawFolderBackground = false;
         nextChat = null;
         nextDialogId = 0;
         imageReceiver.clearImage();
 
-        TLRPC.TL_forumTopic topic = getNextUnreadTopic(-currentDialog);
         if (topic != null) {
             emptyStub = false;
             nextTopic = topic;
@@ -236,13 +256,49 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
         }
     }
 
+    /**
+     * Swipe to Unread Chats: the capsule shows {@code object} (a user, a chat, or the user of a secret chat) and says the
+     * pull opens the unread chats. The release is the panel's ({@code ChatActivity} skips the stock "open").
+     */
+    public void updateSwipeToUnread(long dialogId, TLObject object, CharSequence title, int unreadCount) {
+        recommendedChannel = false;
+        nextTopic = null;
+        drawFolderBackground = false;
+        emptyStub = false;
+        nextDialogId = dialogId;
+        nextChat = object instanceof TLRPC.Chat ? (TLRPC.Chat) object : null;
+        AvatarDrawable avatarDrawable = new AvatarDrawable();
+        if (object != null) {
+            avatarDrawable.setInfo(currentAccount, object);
+            imageReceiver.setForUserOrChat(object, avatarDrawable);
+        } else {
+            imageReceiver.clearImage();
+        }
+        counterDrawable.setCount(unreadCount, false);
+        visibleCounterDrawable = unreadCount > 0;
+        setSwipeToUnread(title);
+    }
+
+    /** Swipe to Unread Chats over a stock {@link #updateTopic()}: the same capsule, the panel's words. */
+    public void setSwipeToUnread(CharSequence title) {
+        swipeToUnread = true;
+        swipeToUnreadTitle = title;
+        lastWidth = 0;
+    }
+
+    public boolean isSwipeToUnread() {
+        return swipeToUnread;
+    }
+
     public void setWidth(int width) {
         if (width != lastWidth || (isTopic && nextTopic != null && lastWidthTopicId != nextTopic.id)) {
             circleRadius = AndroidUtilities.dp(56) / 2f;
             lastWidth = width;
 
             CharSequence nameStr;
-            if (nextChat != null) {
+            if (swipeToUnread && swipeToUnreadTitle != null) {
+                nameStr = swipeToUnreadTitle;
+            } else if (nextChat != null) {
                 nameStr = nextChat.title;
             } else if (nextTopic != null) {
                 nameStr = nextTopic.title;
@@ -259,7 +315,10 @@ public class ChatPullingDownDrawable implements NotificationCenter.NotificationC
             String str1 = null;
             String str2 = null;
 
-            if (recommendedChannel) {
+            if (swipeToUnread) {
+                str1 = LocaleController.getString(R.string.SwipeToUnreadPull);
+                str2 = LocaleController.getString(R.string.SwipeToUnreadRelease);
+            } else if (recommendedChannel) {
                 str1 = LocaleController.getString(R.string.SwipeToGoNextRecommendedChannel);
                 str2 = LocaleController.getString(R.string.ReleaseToGoNextRecommendedChannel);
             } else if (isTopic) {

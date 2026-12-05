@@ -324,6 +324,9 @@ import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
 import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.MultiActionSwipe.MultiActionSwipe;
 import org.telegram.ui.MultiActionSwipe.MultiActionSwipeView;
+import org.telegram.ui.SwipeToUnread.SwipeToUnread;
+import org.telegram.ui.SwipeToUnread.SwipeToUnreadCandidate;
+import org.telegram.ui.SwipeToUnread.SwipeToUnreadSession;
 import org.telegram.ui.Stars.StarReactionsOverlay;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -2890,7 +2893,7 @@ public class ChatActivity extends BaseFragment implements
 
         transitionAnimationGlobalIndex = NotificationCenter.getGlobalInstance().setAnimationInProgress(transitionAnimationGlobalIndex, new int[0]);
 
-        if (currentUser != null && Build.VERSION.SDK_INT < 23) {
+        if (currentUser != null && Build.VERSION.SDK_INT < 23 && !isOffscreenPreview()) {
             MediaController.getInstance().startMediaObserver();
         }
 
@@ -3124,7 +3127,8 @@ public class ChatActivity extends BaseFragment implements
         }
         newsPreviewMessage = null;
         // Any other chat screen (not a thread's) ends a visit an earlier one had.
-        if (chatMode == MODE_DEFAULT && !isThreadChat()) org.telegram.messenger.FeedReports.openChat(currentAccount, this);
+        // a Swipe to Unread preview is not a screen of its own: the chat under it stays the latest for the feed's visits
+        if (chatMode == MODE_DEFAULT && !isThreadChat() && !isOffscreenPreview()) org.telegram.messenger.FeedReports.openChat(currentAccount, this);
         if (feedOpenPost != null) org.telegram.messenger.FeedReports.event(currentAccount, feedOpenPost);
         feedOpenPost = null; // once: a tablet's layout change runs onFragmentCreate again
         if (chatMode != MODE_PINNED && !forceHistoryEmpty) {
@@ -3150,7 +3154,7 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
             }
-            if (AndroidUtilities.isTablet() && !isComments) {
+            if (AndroidUtilities.isTablet() && !isComments && !isOffscreenPreview()) {
                 getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), false);
             }
 
@@ -3402,6 +3406,9 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onFragmentDestroy() {
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
+        if (swipeToUnread != null) {
+            swipeToUnread.destroy();
+        }
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         super.onFragmentDestroy();
@@ -3449,10 +3456,10 @@ public class ChatActivity extends BaseFragment implements
 
         getNotificationCenter().removeObserver(this, NotificationCenter.closeChats);
 
-        if (chatMode == 0 && AndroidUtilities.isTablet()) {
+        if (chatMode == 0 && AndroidUtilities.isTablet() && !isOffscreenPreview()) {
             getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), true);
         }
-        if (currentUser != null) {
+        if (currentUser != null && !isOffscreenPreview()) {
             MediaController.getInstance().stopMediaObserver();
         }
 
@@ -5277,7 +5284,9 @@ public class ChatActivity extends BaseFragment implements
                 }
                 if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
                     float progress = Math.min(1f, pullingDownOffset / AndroidUtilities.dp(110));
-                    if (e.getAction() == MotionEvent.ACTION_UP && progress == 1 && pullingDownDrawable != null && !pullingDownDrawable.emptyStub) {
+                    // Swipe to Unread Chats: the panel takes the release (it stays up); the chat only springs back
+                    final boolean swipeToUnreadTook = swipeToUnread != null && swipeToUnread.consumeRelease(e.getAction() == MotionEvent.ACTION_UP);
+                    if (!swipeToUnreadTook && e.getAction() == MotionEvent.ACTION_UP && progress == 1 && pullingDownDrawable != null && !pullingDownDrawable.emptyStub && !pullingDownDrawable.isSwipeToUnread()) {
                         if (pullingDownDrawable.animationIsRunning()) {
                             ValueAnimator animator = ValueAnimator.ofFloat(pullingDownOffset, pullingDownOffset + AndroidUtilities.dp(8));
                             pullingDownBackAnimator = animator;
@@ -5295,7 +5304,7 @@ public class ChatActivity extends BaseFragment implements
                             animateToNextChat();
                         }
                     } else {
-                        if (pullingDownDrawable != null && pullingDownDrawable.emptyStub && (System.currentTimeMillis() - pullingDownDrawable.lastShowingReleaseTime) < 500 && pullingDownDrawable.animateSwipeToRelease) {
+                        if (!swipeToUnreadTook && pullingDownDrawable != null && pullingDownDrawable.emptyStub && (System.currentTimeMillis() - pullingDownDrawable.lastShowingReleaseTime) < 500 && pullingDownDrawable.animateSwipeToRelease) {
                             AnimatorSet animatorSet = new AnimatorSet();
                             pullingDownBackAnimator = animatorSet;
                             if (pullingDownDrawable != null) {
@@ -5432,7 +5441,9 @@ public class ChatActivity extends BaseFragment implements
                     if (pullingDownDrawable == null) {
                         pullingDownDrawable = new ChatPullingDownDrawable(currentAccount, fragmentView, dialog_id, dialogFolderId, dialogFilterId, getTopicId(), themeDelegate);
                         pullingDownDrawable.progressToBottomPanel = animatorPullingDownContainerVisibility.getFloatValue();
-                        if (nextChannels != null && !nextChannels.isEmpty()) {
+                        if (swipeToUnreadUpdateDrawable()) {
+                            // Swipe to Unread Chats: the capsule shows the panel's first chat
+                        } else if (nextChannels != null && !nextChannels.isEmpty()) {
                             pullingDownDrawable.updateDialog(nextChannels.get(0));
                         } else if (isTopic) {
                             pullingDownDrawable.updateTopic();
@@ -6844,9 +6855,12 @@ public class ChatActivity extends BaseFragment implements
                     scrolled = super.scrollVerticallyBy(dy, recycler, state);
                 }
                 final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages();
-                if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
+                // Swipe to Unread Chats: any chat with an unread chat to offer can be pulled, not only channels and topics
+                if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (swipeToUnreadOffersPull() || ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
-                        if (nextChannels != null && !nextChannels.isEmpty()) {
+                        if (swipeToUnreadUpdateDrawable()) {
+                            // Swipe to Unread Chats: the capsule shows the panel's first chat
+                        } else if (nextChannels != null && !nextChannels.isEmpty()) {
                             pullingDownDrawable.updateDialog(nextChannels.get(0));
                         } else if (isTopic) {
                             pullingDownDrawable.updateTopic();
@@ -6882,6 +6896,7 @@ public class ChatActivity extends BaseFragment implements
                 if (pullingDownDrawable != null) {
                     animatorPullingDownContainerVisibility.setValue(pullingDownOffset > 0 && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING, true);
                 }
+                swipeToUnreadPullChanged();
                 return scrolled;
             }
         };
@@ -18618,6 +18633,13 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (swipeToUnread != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                swipeToUnread.onNewGesture();
+            }
+            if (swipeToUnread != null && swipeToUnread.getState() >= SwipeToUnreadSession.STATE_PINNED) {
+                // Swipe to Unread Chats: the panel over the chat takes every touch, none of the chat's own handling
+                return super.dispatchTouchEvent(ev);
+            }
             if (messageMetricsView != null) {
                 messageMetricsView.setIsUserActive();
             }
@@ -31550,6 +31572,9 @@ public class ChatActivity extends BaseFragment implements
     public void onPause() {
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         multiActionSwipeCancel();
+        if (swipeToUnread != null) {
+            swipeToUnread.onHostPause();
+        }
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
         scrolling = false;
@@ -32164,6 +32189,10 @@ public class ChatActivity extends BaseFragment implements
             visibleDialog.dismiss();
         }
         closeMenu();
+        if (swipeToUnread != null) {
+            // Swipe to Unread Chats: the panel's picture, insets and previews were made for the old size
+            swipeToUnread.onHostConfigurationChanged();
+        }
 
         if (!AndroidUtilities.isTablet()) {
             if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -34966,6 +34995,280 @@ public class ChatActivity extends BaseFragment implements
         MediaController.saveFile(path, getParentActivity(), messageObject.isVideo() ? 1 : 0, null, null);
     }
 
+    // region Swipe to Unread Chats (ui/SwipeToUnread): pull up at the end of any chat to preview and open an unread chat
+
+    /** Created at the first pull that may open the panel. */
+    private SwipeToUnreadSession swipeToUnread;
+    /** The pull in progress opens the panel at the threshold (read when the pull starts). */
+    private boolean swipeToUnreadPull;
+    /** This chat was opened from the panel: it fades in over the card that grew into it. */
+    private boolean fromSwipeToUnreadTransition;
+
+    /**
+     * A Swipe to Unread Chats live preview (a chat drawn inside the panel's card, never resumed). It leaves alone what
+     * belongs to the screen the user is on: the feed's latest screen, the tablet list's opened chat, the screenshot
+     * observer.
+     */
+    protected boolean isOffscreenPreview() {
+        return false;
+    }
+
+    /** The panel of unread chats is over this chat (it covers the messages). */
+    public boolean isSwipeToUnreadShowing() {
+        return swipeToUnread != null && swipeToUnread.isShowing();
+    }
+
+    /** This chat may show the panel: a chat screen of its own, the feature on, no keyboard or emoji panel open. */
+    private boolean swipeToUnreadAllowed() {
+        if (chatMode != MODE_DEFAULT || isInPreviewMode() || isInsideContainer || inBubbleMode || isReport() || isComments) {
+            return false;
+        }
+        if (threadMessageId != 0 && !isTopic) {
+            // a thread of replies or comments: the stock pull has none either
+            return false;
+        }
+        if (getParentLayout() == null || getParentActivity() == null || contentView == null) {
+            return false;
+        }
+        if (chatActivityEnterView != null && (chatActivityEnterView.isKeyboardVisible() || chatActivityEnterView.isPopupShowing())) {
+            return false;
+        }
+        return SwipeToUnread.isEnabled(currentAccount);
+    }
+
+    /** Read when a pull starts (and kept for that pull): whether it opens the panel, which also makes any chat pullable. */
+    private boolean swipeToUnreadOffersPull() {
+        if (pullingDownOffset != 0) {
+            return swipeToUnreadPull;
+        }
+        swipeToUnreadPull = false;
+        if (chatListView == null || chatListView.getScrollState() != RecyclerView.SCROLL_STATE_DRAGGING) {
+            // a fling that ends at the bottom is no pull (the stock check below says so too): don't read the chat
+            // lists on every one of its frames
+            return false;
+        }
+        if (!swipeToUnreadAllowed()) {
+            return false;
+        }
+        if (swipeToUnread == null) {
+            swipeToUnread = new SwipeToUnreadSession(currentAccount, swipeToUnreadHost());
+        }
+        swipeToUnreadPull = swipeToUnread.offersPull();
+        return swipeToUnreadPull;
+    }
+
+    /** The pull's capsule shows the panel's first chat; false for the stock capsule. */
+    private boolean swipeToUnreadUpdateDrawable() {
+        if (pullingDownDrawable == null || !swipeToUnreadPull || swipeToUnread == null) {
+            return false;
+        }
+        final SwipeToUnreadCandidate first = swipeToUnread.first();
+        if (first == null) {
+            return false;
+        }
+        if (first.topic != null) {
+            // the panel's first topic, not the stock pull's next one (they can differ, or the stock one can be none and
+            // leave the "no unread topics" stub under the panel's words)
+            pullingDownDrawable.updateTopic(first.topic);
+            pullingDownDrawable.setSwipeToUnread(first.title);
+        } else {
+            pullingDownDrawable.updateSwipeToUnread(first.dialogId, first.avatarObject(), first.title, first.unreadCount);
+        }
+        return true;
+    }
+
+    private void swipeToUnreadPullChanged() {
+        if (swipeToUnread == null || chatListView == null || !swipeToUnreadPull && swipeToUnread.getState() == SwipeToUnreadSession.STATE_IDLE) {
+            return;
+        }
+        swipeToUnread.onPull(Math.min(1f, pullingDownOffset / AndroidUtilities.dp(110)), chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING);
+    }
+
+    private SwipeToUnreadSession.Host swipeToUnreadHost() {
+        return new SwipeToUnreadSession.Host() {
+            @Override
+            public BaseFragment getFragment() {
+                return ChatActivity.this;
+            }
+
+            @Override
+            public ViewGroup getPanelContainer() {
+                return contentView;
+            }
+
+            @Override
+            public long getCurrentDialogId() {
+                return dialog_id;
+            }
+
+            @Override
+            public long getCurrentTopicId() {
+                return isTopic ? getTopicId() : 0;
+            }
+
+            @Override
+            public int getFolderId() {
+                return dialogFolderId;
+            }
+
+            @Override
+            public int getFilterId() {
+                return dialogFilterId;
+            }
+
+            @Override
+            public long getPreferredDialogId() {
+                // in a channel, the channel the stock pull goes to stays first
+                if (ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+                    final TLRPC.Dialog next = ChatPullingDownDrawable.getNextUnreadDialog(dialog_id, dialogFolderId, dialogFilterId, false, null);
+                    return next == null ? 0 : next.id;
+                }
+                return 0;
+            }
+
+            @Override
+            public int getBottomInset() {
+                return (int) windowInsetsStateHolder.getAnimatedMaxBottomInset();
+            }
+
+            @Override
+            public Theme.ResourcesProvider getResourcesProvider() {
+                return themeDelegate;
+            }
+
+            @Override
+            public boolean openCandidate(SwipeToUnreadCandidate candidate) {
+                return swipeToUnreadOpen(candidate);
+            }
+
+            @Override
+            public boolean isResumed() {
+                return !paused && !isFinishing();
+            }
+
+            @Override
+            public void onPreviewDestroyed() {
+                // nothing: previews leave the screenshot observer alone (isOffscreenPreview)
+            }
+        };
+    }
+
+    /**
+     * Opens a chat of the panel in place of this one, as the stock pull opens the next channel: this chat and that one go
+     * to the back button's history of pulled chats, and the chat opens at its first unread message.
+     */
+    private boolean swipeToUnreadOpen(SwipeToUnreadCandidate candidate) {
+        if (getParentLayout() == null || getParentActivity() == null) {
+            return false;
+        }
+        final Bundle bundle = new Bundle();
+        bundle.putInt("dialog_folder_id", dialogFolderId);
+        bundle.putInt("dialog_filter_id", dialogFilterId);
+        bundle.putBoolean("pulled", true);
+        final BaseFragment fragment;
+        if (candidate.topic != null) {
+            if (candidate.chat == null) {
+                return false;
+            }
+            fragment = ForumUtilities.getChatActivityForTopic(this, candidate.chat.id, candidate.topic, 0, bundle);
+        } else if (candidate.encryptedChat != null) {
+            bundle.putInt("enc_id", candidate.encryptedChat.id);
+            fragment = new ChatActivity(bundle);
+        } else if (candidate.user != null) {
+            bundle.putLong("user_id", candidate.user.id);
+            if (!getMessagesController().checkCanOpenChat(bundle, this)) {
+                return false;
+            }
+            fragment = new ChatActivity(bundle);
+        } else if (candidate.chat != null) {
+            final TLRPC.Chat chat = candidate.chat;
+            bundle.putLong("chat_id", chat.id);
+            if (!getMessagesController().checkCanOpenChat(bundle, this)) {
+                return false;
+            }
+            if (chat.forum) {
+                // as the chat list opens a forum
+                final TLRPC.Dialog dialog = getMessagesController().getDialog(candidate.dialogId);
+                if (ChatObject.areTabsEnabled(chat)) {
+                    final ChatActivity activity = new ChatActivity(bundle);
+                    ForumUtilities.applyTopic(activity, MessagesStorage.TopicKey.of(-chat.id, getMessagesController().getForumLastTopicId(chat.id)));
+                    fragment = activity;
+                } else if (dialog != null && dialog.view_forum_as_messages) {
+                    fragment = new ChatActivity(bundle);
+                } else {
+                    fragment = new TopicsFragment(bundle);
+                }
+            } else {
+                fragment = new ChatActivity(bundle);
+            }
+        } else {
+            return false;
+        }
+        if (fragment == null) {
+            return false;
+        }
+
+        // the back button's history (a secret chat is left out: the history reopens a chat by its user)
+        if (currentEncryptedChat == null) {
+            if (isTopic) {
+                addToPulledTopicsMyself();
+            } else {
+                addToPulledDialogsMyself();
+            }
+        }
+        if (candidate.encryptedChat == null && getParentLayout() != null) {
+            final int stackIndex = getParentLayout().getFragmentStack().indexOf(this);
+            BackButtonMenu.addToPulledDialogs(this, stackIndex, candidate.chat, candidate.user, candidate.topic, candidate.dialogId, dialogFolderId, dialogFilterId);
+        }
+        if (candidate.topic == null) {
+            MessagesController.getNotificationsSettings(currentAccount).edit().remove("diditem" + candidate.dialogId).apply();
+        }
+        if (fragment instanceof ChatActivity) {
+            ((ChatActivity) fragment).fromSwipeToUnreadTransition = true;
+        }
+        replacingChatActivity = true;
+        if (!presentFragment(fragment, true)) {
+            replacingChatActivity = false;
+            return false;
+        }
+        return true;
+    }
+
+    /** Opened from the panel: fades in over the card (which already grew to the screen), once its messages are there. */
+    private AnimatorSet swipeToUnreadOpenTransition(Runnable callback) {
+        fragmentView.setAlpha(0f);
+        final ValueAnimator valueAnimator = ValueAnimator.ofFloat(0f, 1f);
+        valueAnimator.addUpdateListener(a -> fragmentView.setAlpha((float) a.getAnimatedValue()));
+        fragmentTransition = new AnimatorSet();
+        fragmentTransition.addListener(new AnimatorListenerAdapter() {
+
+            int index;
+
+            @Override
+            public void onAnimationStart(Animator animation) {
+                index = NotificationCenter.getInstance(currentAccount).setAnimationInProgress(index, null);
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                fragmentOpened = true;
+                fragmentBeginToShow = true;
+                fragmentTransition = null;
+                AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).onAnimationFinish(index), 32);
+                fragmentView.setAlpha(1f);
+                callback.run();
+            }
+        });
+        fragmentTransition.setDuration(200);
+        fragmentTransition.setInterpolator(CubicBezierInterpolator.DEFAULT);
+        fragmentTransition.playTogether(valueAnimator);
+        // starts when the messages are loaded, or after 200 ms (as the stock pull's transition)
+        AndroidUtilities.runOnUIThread(fragmentTransitionRunnable, 200);
+        return fragmentTransition;
+    }
+
+    // endregion
+
     // region Multi-Action Swipe (ui/MultiActionSwipe): after Reply, slide up for Forward or down for Copy / Save / ...
 
     /** The current swipe's capsule (kept after the release while it collapses), or null for the stock swipe. */
@@ -36499,6 +36802,11 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (swipeToUnread != null && swipeToUnread.isShowing()) {
+            // Swipe to Unread Chats: Back closes the panel, not the chat
+            if (invoked) swipeToUnread.onBackPressed();
+            return false;
+        }
         if (chatActivityEnterView != null && (invoked ? chatActivityEnterView.closeVoiceLangMenu() : chatActivityEnterView.hasVoiceLangMenu())) return false; // [LANG-MENU-BACK]
         // the chat's menu is opened over the topics panel: it closes first
         if (actionBar != null && actionBar.getOpenMenuOverlay() != null) {
@@ -38707,7 +39015,8 @@ public class ChatActivity extends BaseFragment implements
             return false;
         }
         return swipeBackEnabled && chatActivityEnterView.swipeToBackEnabled() && pullingDownOffset == 0
-            && (quickShareSelectorOverlay == null || !quickShareSelectorOverlay.isActive());
+            && (quickShareSelectorOverlay == null || !quickShareSelectorOverlay.isActive())
+            && (swipeToUnread == null || !swipeToUnread.isShowing());
     }
 
     @Override
@@ -38722,7 +39031,8 @@ public class ChatActivity extends BaseFragment implements
             return false;
         }
         return swipeBackEnabled && (forwardingPreviewView == null || !forwardingPreviewView.isShowing())
-            && (quickShareSelectorOverlay == null || !quickShareSelectorOverlay.isActive());
+            && (quickShareSelectorOverlay == null || !quickShareSelectorOverlay.isActive())
+            && (swipeToUnread == null || !swipeToUnread.isShowing());
     }
 
     private boolean hasSendingMessagesInBotForum;
@@ -44679,6 +44989,9 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public AnimatorSet onCustomTransitionAnimation(boolean isOpen, Runnable callback) {
+        if (isOpen && fromSwipeToUnreadTransition && getParentLayout() != null && getParentLayout().getFragmentStack().size() > 1) {
+            return swipeToUnreadOpenTransition(callback);
+        }
         if (isOpen && fromPullingDownTransition && getParentLayout() != null && getParentLayout().getFragmentStack().size() > 1) {
             BaseFragment previousFragment = getParentLayout().getFragmentStack().get(getParentLayout().getFragmentStack().size() - 2);
             if (previousFragment instanceof ChatActivity) {
