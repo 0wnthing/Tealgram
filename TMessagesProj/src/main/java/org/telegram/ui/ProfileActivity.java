@@ -6824,6 +6824,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             // at the top of the screen wherever the media are
             headerFadeView.setTranslationY(-(listView.getY() + sharedMediaLayout.getY()));
         }
+        // the corners of the rows' cards are drawn over the media: not over the glass of their header
+        listView.setSectionsCornersClipTop(media && mediaHeaderAnimationProgress > 0 ? Math.max(0, headerFadeView.getHeight() - listView.getY()) : 0);
     }
 
     private void updateGooey() {
@@ -8640,6 +8642,99 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     /* The header of the media: glass over the pages */
 
     private View headerFadeView;
+
+    /** Profile v2: the glass of the media's tabs on a colored page: the cards' color, white strokes, as the page's color shows. */
+    private class PageTabsGlassColors implements BlurredBackgroundProvider {
+        private final BlurredBackgroundColorProvider base;
+
+        PageTabsGlassColors(BlurredBackgroundColorProvider base) {
+            this.base = base;
+        }
+
+        private float progress() {
+            return topView != null ? topView.getPageColorProgress() : 0f;
+        }
+
+        @Override
+        public int getShadowColor() {
+            // read first as the glass reads its colors: a themed base follows the theme
+            if (base instanceof BlurredBackgroundColorProviderThemed) {
+                ((BlurredBackgroundColorProviderThemed) base).updateColors();
+            }
+            return base.getShadowColor();
+        }
+
+        @Override
+        public int getBackgroundColor() {
+            final int color = base.getBackgroundColor();
+            final float progress = progress();
+            if (progress <= 0f) {
+                return color;
+            }
+            final int card = ColorUtils.setAlphaComponent(topView.getCardStyle().card, Math.max(0xC0, Color.alpha(color)));
+            return ColorUtils.blendARGB(color, card, progress);
+        }
+
+        @Override
+        public int getStrokeColorTop() {
+            return ColorUtils.blendARGB(base.getStrokeColorTop(), 0x20FFFFFF, progress());
+        }
+
+        @Override
+        public int getStrokeColorBottom() {
+            return ColorUtils.blendARGB(base.getStrokeColorBottom(), 0x14FFFFFF, progress());
+        }
+
+        @Override
+        public int getOutlineShadowColor() {
+            return base.getOutlineShadowColor();
+        }
+
+        @Override
+        public int getOutlineColor() {
+            return base.getOutlineColor();
+        }
+
+        @Override
+        public float getOutlineWidth() {
+            return base.getOutlineWidth();
+        }
+
+        @Override
+        public float getShadowRadiusOverride() {
+            return base.getShadowRadiusOverride();
+        }
+
+        @Override
+        public float getShadowDyOverride() {
+            return base.getShadowDyOverride();
+        }
+
+        @Override
+        public float getStrokeWidthTop() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getStrokeWidthTop() : 0;
+        }
+
+        @Override
+        public float getStrokeWidthBottom() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getStrokeWidthBottom() : 0;
+        }
+
+        @Override
+        public float getShadowRadius() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowRadius() : 0;
+        }
+
+        @Override
+        public float getShadowDx() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowDx() : 0;
+        }
+
+        @Override
+        public float getShadowDy() {
+            return base instanceof BlurredBackgroundProvider ? ((BlurredBackgroundProvider) base).getShadowDy() : 0;
+        }
+    }
     /** The overlay of the header's blurs: the screen's background, or a colored page's top color as far as it shows. */
     private GlassSourceColor headerFadeColor;
 
@@ -8654,6 +8749,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         final int color = progress > 0f ? ColorUtils.blendARGB(background, pageTop | 0xFF000000, progress) : background;
         if (headerFadeColor.getColor() != color) {
             headerFadeColor.setColor(color);
+            if (sharedMediaLayout != null) {
+                sharedMediaLayout.updateTabsGlassColors();
+            }
             if (headerFadeView != null) {
                 headerFadeView.invalidate();
             }
@@ -8842,6 +8940,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         // the progressive blur of the simple screens over the rows, under the name and the buttons
         headerBlurView = new View(getContext());
         headerBlurView.setBackground(BaseFragmentSimpleGlass.createActionBarFadeDrawable(glassEngine, glass.getFadeBlurredSource(), headerFadeColor, headerBlurView));
+        if (isProfileV2) {
+            final BlurredBackgroundColorProvider tabsColors = sharedMediaLayout.getTabsGlassColors();
+            if (tabsColors != null) {
+                sharedMediaLayout.setTabsGlassColors(new PageTabsGlassColors(tabsColors));
+            }
+        }
         updateHeaderFadeColor();
         contentView.addView(headerBlurView, contentView.indexOfChild(avatarContainer2), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
         glassEngine.addScrolledView(listView);
@@ -14268,7 +14372,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 case VIEW_TYPE_LOCATION:
                     view = new ProfileLocationCell(mContext, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_HOURS:
                     view = new ProfileHoursCell(mContext, resourcesProvider) {
@@ -14277,7 +14381,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             return dontApplyPeerColor(color, false);
                         }
                     };
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_VERSION:
                 default: {
@@ -14321,10 +14425,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 case VIEW_TYPE_PREMIUM_TEXT_CELL:
                 case VIEW_TYPE_STARS_TEXT_CELL:
                     view = new ProfilePremiumCell(mContext, viewType == VIEW_TYPE_PREMIUM_TEXT_CELL ? 0 : 1, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
                 case VIEW_TYPE_CHANNEL:
-                    view = new ProfileChannelCell(ProfileActivity.this) {
+                    view = new ProfileChannelCell(ProfileActivity.this, resourcesProvider) {
                         @Override
                         public int processColor(int color) {
                             return dontApplyPeerColor(color, false);
@@ -14342,7 +14446,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     });
                     frameLayout.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 18, 14, 18, 14));
                     view = frameLayout;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
                     break;
             }
             if (viewType != VIEW_TYPE_SHARED_MEDIA) {

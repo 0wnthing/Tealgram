@@ -3431,6 +3431,23 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         return sectionsBackdrop;
     }
 
+    private float sectionsCornersClipTop;
+
+    /**
+     * The sections' corners (drawn over the children) are not drawn above {@code top}, in the list's coordinates: e.g. where
+     * the host's glass header covers a child that is drawn under it. 0 to draw them all.
+     */
+    public void setSectionsCornersClipTop(float top) {
+        if (sectionsCornersClipTop != top) {
+            sectionsCornersClipTop = top;
+            invalidate();
+        }
+    }
+
+    public float getSectionsCornersClipTop() {
+        return sectionsCornersClipTop;
+    }
+
     public void disableSections() {
         ThemeBind.listSelectorColor(this, Theme.key_listSelector, resourcesProvider);
         bitmapSectionsDrawBackground = false;

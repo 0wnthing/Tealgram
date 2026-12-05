@@ -3551,7 +3551,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 setVisibleHeight(lastVisibleHeight);
             });
 
-            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip, glassColors);
+            BlurredBackgroundDrawable filterTabsViewBackground = tabsGlassBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip, glassColors);
             filterTabsViewBackground.setRadius(dp(18));
             filterTabsViewBackground.setPadding(dp(6.666f));
             scrollSlidingTextTabStrip.setPadding(0, dp(7), 0, dp(7));
@@ -12039,6 +12039,31 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 page.listView.setSectionsBackdrop(backdrop);
                 page.invalidate();
             }
+        }
+    }
+
+    /** The glass of the tabs, when the layout has it. */
+    @Nullable
+    private BlurredBackgroundDrawable tabsGlassBackground;
+
+    /** The colors of the tabs' glass: a host's (e.g. tinted by a colored profile) instead of the theme's; null when it has none. */
+    @Nullable
+    public org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider getTabsGlassColors() {
+        return tabsGlassBackground != null ? tabsGlassBackground.getColorProvider() : null;
+    }
+
+    public void setTabsGlassColors(org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider colors) {
+        if (tabsGlassBackground != null) {
+            tabsGlassBackground.setColorProvider(colors);
+            scrollSlidingTextTabStrip.invalidate();
+        }
+    }
+
+    /** The colors of the tabs' glass changed: they are read again. */
+    public void updateTabsGlassColors() {
+        if (tabsGlassBackground != null) {
+            tabsGlassBackground.updateColors();
+            scrollSlidingTextTabStrip.invalidate();
         }
     }
 

@@ -151,10 +151,14 @@ Two deliberate departures from iOS, asked for on Android.
   to the screen as the header's is, with the night club's light over it (its dim and its pools reach the whole page, so
   no seam at the header's bottom). The texts between the cards (the footers, the version) turn white. The pattern of the
   gift stays in the header, as on iOS.
-  - **The rows' cards take the colour too** (iOS's `ProfileCardStyle`, ported in `ProfileCardStyle.java`): a card is the
-    page's edge colour darkened (black in overlay blend, then black; the darkest colours get a card lifted with white),
-    its values and the action rows' titles white (red ones too: the theme's red does not read on a coloured card), its
-    labels and icons a soft tint lifted toward white until they read at 3.5:1, its separators white at 15 %. The
+  - **The rows' cards take the colour too** (after iOS's `ProfileCardStyle`, a bit brighter, in `ProfileCardStyle.java`):
+    a card is the page's edge colour lifted toward white (lowered toward black on the lightest pages). Its texts are not
+    tinted by the colour, they adapt to the card: white values (the action rows' titles too, red ones included) and a
+    70 % white label with white separators where white reads on the card (3:1), near-black ones on a light card. The
+    rows that paint their own background (business hours, location, premium, the bot's app) take the card's colour from
+    the same provider, the channel's header too. A fading card (a row changing, the bio expanding) shows the page under
+    it, not the theme's background. Over the media, the rows' card corners are not drawn over the glass of their header
+    (`RecyclerListView.setSectionsCornersClipTop`), and the tabs' glass takes the card's colour (`PageTabsGlassColors`). The
     sections take the card's fill from `SectionsBackdrop.sectionColor`; the cells take their colours from a provider of
     their own (`getCellsResourcesProvider`) that maps the theme's keys to the card's, and are recoloured in 20 steps as
     the colour comes or goes (`updateCellsColorProgress`), not on every frame. The bio's text, drawn with the theme's

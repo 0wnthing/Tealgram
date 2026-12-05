@@ -582,6 +582,10 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         final int sectionColor = parent.getSectionColorForDecoration();
         final int foregroundAlpha = Math.round(Color.alpha(sectionColor) * Math.max(0.0f, Math.min(1.0f, alpha)));
         final int foreground = ColorUtils.setAlphaComponent(sectionColor, foregroundAlpha);
+        if (backdrop != null) {
+            // over a backdrop, not the background color: a fading section (an item changing, e.g. the bio expanding) shows it
+            return foreground;
+        }
         return ColorUtils.compositeColors(foreground, backgroundPaint.getColor());
     }
 
@@ -689,6 +693,9 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
         backdrop = activeBackdrop();
         collectingCornerVertices = backdrop == null && drawBackground && drawingMode == RecyclerListView.SectionsDrawingMode.DRAW_VERTICES;
         if (collectingCornerVertices) beginCornerVertices();
+        final float clipTop = parent.getSectionsCornersClipTop();
+        final int restore = clipTop > 0.0f ? canvas.save() : -1;
+        if (restore >= 0) canvas.clipRect(0.0f, clipTop, parent.getWidth(), parent.getHeight());
         try {
             if (parent.isAnimating()) {
                 drawAnimatedCorners(canvas);
@@ -703,6 +710,7 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
             collectingCornerVertices = false;
             flushCornerVertices(canvas);
         }
+        if (restore >= 0) canvas.restoreToCount(restore);
     }
 
     private void drawStableCorners(Canvas canvas) {
