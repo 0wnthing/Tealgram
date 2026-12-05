@@ -11,6 +11,7 @@ package org.telegram.ui.ReplyWithoutScrolling;
 
 import android.content.SharedPreferences;
 
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.MessagesController;
 
 /**
@@ -42,7 +43,8 @@ public final class ReplyWithoutScrolling {
     }
 
     public static boolean isLocallyDisabled() {
-        return MessagesController.getGlobalMainSettings().getBoolean(DISABLED_KEY, false);
+        // the switch is in the debug menu of debug builds only: a release build never reads it, so a stale switch can't keep the feature off
+        return BuildVars.DEBUG_VERSION && MessagesController.getGlobalMainSettings().getBoolean(DISABLED_KEY, false);
     }
 
     public static void setLocallyDisabled(boolean disabled) {
