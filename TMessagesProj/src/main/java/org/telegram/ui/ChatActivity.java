@@ -3409,6 +3409,7 @@ public class ChatActivity extends BaseFragment implements
         if (swipeToUnread != null) {
             swipeToUnread.destroy();
         }
+        customizeScreenshotStop();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         super.onFragmentDestroy();
@@ -31343,6 +31344,7 @@ public class ChatActivity extends BaseFragment implements
     public void onResume() {
         super.onResume();
         checkShowBlur(false);
+        customizeScreenshotStart();
         activityResumeTime = System.currentTimeMillis();
         if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
             // the chat was kept open (back stack, app in background): the bot's description is not pushed by the server
@@ -31575,6 +31577,7 @@ public class ChatActivity extends BaseFragment implements
         if (swipeToUnread != null) {
             swipeToUnread.onHostPause();
         }
+        customizeScreenshotStop();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
         scrolling = false;
@@ -34994,6 +34997,103 @@ public class ChatActivity extends BaseFragment implements
         }
         MediaController.saveFile(path, getParentActivity(), messageObject.isVideo() ? 1 : 0, null, null);
     }
+
+    // region Customize Screenshot (ui/CustomizeScreenshot): a screenshot of the chat offers to hide messages or cut out text before sharing it
+
+    private org.telegram.ui.CustomizeScreenshot.ScreenshotDetector customizeScreenshotDetector;
+    private Bulletin customizeScreenshotBulletin;
+
+    /** Listens for screenshots while the chat is on screen: an ordinary chat, not a preview, not a secret chat. */
+    private void customizeScreenshotStart() {
+        if (chatMode != MODE_DEFAULT || currentEncryptedChat != null || inPreviewMode || isInsideContainer || isOffscreenPreview() || getParentActivity() == null) {
+            return;
+        }
+        if (customizeScreenshotDetector == null) {
+            customizeScreenshotDetector = new org.telegram.ui.CustomizeScreenshot.ScreenshotDetector(this::onCustomizeScreenshotTaken);
+        }
+        customizeScreenshotDetector.start(getParentActivity());
+    }
+
+    private void customizeScreenshotStop() {
+        if (customizeScreenshotDetector != null) {
+            customizeScreenshotDetector.stop();
+        }
+    }
+
+    /** A screenshot was taken: the messages it shows, kept as they are now, can be customized from the notice. */
+    private void onCustomizeScreenshotTaken() {
+        if (!org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isEnabled(currentAccount) || isPaused || getParentActivity() == null
+            || chatListView == null || chatAdapter == null || isPeerNoForwards() || getVisibleDialog() != null
+            || isSwipeToUnreadShowing() || actionBar != null && actionBar.isActionModeShowed()) {
+            return;
+        }
+        final java.util.LinkedHashSet<MessageObject> shown = new java.util.LinkedHashSet<>();
+        final HashMap<MessageObject, Boolean> pinnedTop = new HashMap<>();
+        final HashMap<MessageObject, Boolean> pinnedBottom = new HashMap<>();
+        ChatMessageCell flagsCell = null;
+        final float top = chatListViewPaddingTop;
+        final float bottom = chatListView.getMeasuredHeight() - blurredViewBottomOffset;
+        for (int i = 0; i < chatListView.getChildCount(); i++) {
+            final View child = chatListView.getChildAt(i);
+            if (!(child instanceof ChatMessageCell)) {
+                continue;
+            }
+            final ChatMessageCell cell = (ChatMessageCell) child;
+            final MessageObject message = cell.getMessageObject();
+            if (message == null || message.isSponsored() || message.isDateObject || message.getId() == 0 && !message.isSending()
+                || message.messageOwner == null || message.messageOwner.noforwards || message.isRoundOnce() || message.isVoiceOnce()) {
+                continue;
+            }
+            final float visible = Math.min(bottom, child.getY() + child.getHeight()) - Math.max(top, child.getY());
+            if (visible < AndroidUtilities.dp(12)) {
+                continue;
+            }
+            if (flagsCell == null) {
+                flagsCell = cell;
+            }
+            pinnedTop.put(message, cell.isPinnedTop());
+            pinnedBottom.put(message, cell.isPinnedBottom());
+            final MessageObject.GroupedMessages group = getValidGroupedMessage(message);
+            if (group != null) {
+                shown.addAll(group.messages);
+            } else {
+                shown.add(message);
+            }
+        }
+        if (shown.isEmpty()) {
+            return;
+        }
+        final ArrayList<MessageObject> taken = new ArrayList<>(shown);
+        final org.telegram.ui.CustomizeScreenshot.ScreenshotPreview.ChatFlags flags = org.telegram.ui.CustomizeScreenshot.ScreenshotPreview.ChatFlags.of(flagsCell);
+        if (customizeScreenshotBulletin != null) {
+            customizeScreenshotBulletin.hide(false, 0);
+        }
+        customizeScreenshotBulletin = BulletinFactory.of(this).createSimpleBulletin(R.raw.camera,
+            getString(R.string.CustomizeScreenshotTaken), getString(R.string.CustomizeScreenshotTakenText),
+            getString(R.string.CustomizeScreenshotCustomize), () -> openCustomizeScreenshot(taken, flags, pinnedTop, pinnedBottom));
+        customizeScreenshotBulletin.show();
+    }
+
+    private void openCustomizeScreenshot(ArrayList<MessageObject> taken, org.telegram.ui.CustomizeScreenshot.ScreenshotPreview.ChatFlags flags, HashMap<MessageObject, Boolean> pinnedTop, HashMap<MessageObject, Boolean> pinnedBottom) {
+        if (getParentActivity() == null || isFinishing() || chatAdapter == null) {
+            return;
+        }
+        final org.telegram.ui.CustomizeScreenshot.ScreenshotMessages screenshot = org.telegram.ui.CustomizeScreenshot.ScreenshotMessages.create(
+            currentAccount, taken, chatAdapter.getMessages(), this::getValidGroupedMessage, pinnedTop, pinnedBottom);
+        if (screenshot.units.isEmpty()) {
+            return;
+        }
+        Drawable wallpaper = contentView != null ? contentView.getBackgroundImage() : null;
+        if (wallpaper == null && themeDelegate != null) {
+            wallpaper = themeDelegate.getWallpaperDrawable();
+        }
+        if (wallpaper == null) {
+            wallpaper = Theme.getCachedWallpaperNonBlocking();
+        }
+        showDialog(new org.telegram.ui.CustomizeScreenshot.CustomizeScreenshotSheet(this, screenshot, flags, themeDelegate, wallpaper));
+    }
+
+    // endregion
 
     // region Swipe to Unread Chats (ui/SwipeToUnread): pull up at the end of any chat to preview and open an unread chat
 
