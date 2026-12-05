@@ -3411,6 +3411,11 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
 
         /** Fills {@code shape}, or the rectangle without one, in the coordinates of {@code list}; the rectangle bounds the shape. */
         void draw(View list, Canvas canvas, @Nullable Path shape, float left, float top, float right, float bottom);
+
+        /** The sections' own fill over it, given the theme's ({@code color}): e.g. a tint of the backdrop under them. */
+        default int sectionColor(int color) {
+            return color;
+        }
     }
 
     private SectionsBackdrop sectionsBackdrop;
@@ -3618,7 +3623,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     }
 
     int getSectionColorForDecoration() {
-        return Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        final int color = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        return sectionsBackdrop != null && sectionsBackdrop.isActive() ? sectionsBackdrop.sectionColor(color) : color;
     }
 
     int getSectionsBackgroundColorForDecoration() {
@@ -3862,8 +3868,11 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     private final static Path sectionBackgroundPath = new Path();
     private final static float[] radii = new float[8];
     public static void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha, Theme.ResourcesProvider resourcesProvider) {
+        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+    }
+    private static void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha, int color) {
         sectionBackgroundPaint.setShadowLayer(0, 0, 0, 0);
-        sectionBackgroundPaint.setColor(multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), alpha));
+        sectionBackgroundPaint.setColor(multAlpha(color, alpha));
         if (topRadius <= 0 && bottomRadius <= 0) {
             canvas.drawRect(rect, sectionBackgroundPaint);
         } else if (topRadius == bottomRadius) {
@@ -3877,7 +3886,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         }
     }
     public void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
-        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, getSectionColorForDecoration());
     }
 
     private final Path clipPath = new Path();

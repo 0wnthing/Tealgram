@@ -149,8 +149,18 @@ Two deliberate departures from iOS, asked for on Android.
 - **A coloured profile is coloured all over** (iOS's `ProfileColorExtent.page`; iOS ships `.header` since 2026-11-26).
   The header's gradient (a profile colour or a collectible's) goes on behind the rows' cards and the media pages, fixed
   to the screen as the header's is, with the night club's light over it (its dim and its pools reach the whole page, so
-  no seam at the header's bottom). The cards keep the theme's colours, the texts between them (the footers, the version)
-  turn white. The pattern of the gift stays in the header, as on iOS.
+  no seam at the header's bottom). The texts between the cards (the footers, the version) turn white. The pattern of the
+  gift stays in the header, as on iOS.
+  - **The rows' cards take the colour too** (iOS's `ProfileCardStyle`, ported in `ProfileCardStyle.java`): a card is the
+    page's edge colour darkened (black in overlay blend, then black; the darkest colours get a card lifted with white),
+    its values and the action rows' titles white (red ones too: the theme's red does not read on a coloured card), its
+    labels and icons a soft tint lifted toward white until they read at 3.5:1, its separators white at 15 %. The
+    sections take the card's fill from `SectionsBackdrop.sectionColor`; the cells take their colours from a provider of
+    their own (`getCellsResourcesProvider`) that maps the theme's keys to the card's, and are recoloured in 20 steps as
+    the colour comes or goes (`updateCellsColorProgress`), not on every frame. The bio's text, drawn with the theme's
+    shared paint, takes its provider's colour for its draw (`AboutLinkCell.drawText`). The media pages keep the theme's
+    cards, as their cells are the shared media's.
+    
   - The page is drawn by `TopView.drawPageBackdrop`: by the rows' list under its cards, by the media pages as their
     background, by the sections' decoration as the corners of the cards (`RecyclerListView.SectionsBackdrop`, which
     `BitmapSectionsItemDecoration` draws instead of its corner bitmaps and background rectangles while it is active),
