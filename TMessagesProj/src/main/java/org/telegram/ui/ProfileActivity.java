@@ -4801,7 +4801,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 "Reload app config",
                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
                             "Make Memory Dump",
-                            ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2"
+                            ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2",
+                            org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe"
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5095,6 +5096,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 // Profile v2's local switch: profiles opened from now on use the new or today's screen
                                 ProfileV2.setLocallyDisabled(!ProfileV2.isLocallyDisabled());
                                 BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, ProfileV2.isLocallyDisabled() ? "Profile v2 is off: reopen a profile" : "Profile v2 is on: reopen a profile").show();
+                            } else if (which == 39) {
+                                // Multi-Action Swipe's local switch: read at the start of every swipe
+                                final boolean disable = !org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled();
+                                org.telegram.ui.MultiActionSwipe.MultiActionSwipe.setLocallyDisabled(disable);
+                                BulletinFactory.of(ProfileActivity.this).createSimpleBulletin(R.raw.info, disable ? "Multi-Action Swipe is off" : "Multi-Action Swipe is on").show();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
