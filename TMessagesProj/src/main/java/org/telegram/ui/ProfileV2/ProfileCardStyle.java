@@ -3,11 +3,11 @@ package org.telegram.ui.ProfileV2;
 import android.graphics.Color;
 
 /**
- * The info cards over a colored profile's page (after iOS's {@code ProfileCardStyle}, a bit brighter): the page's color
- * under the card lifted toward white (lowered toward black on the lightest pages), so the card reads as a lighter pane of
- * the page. The texts are not tinted by the color: white values and a translucent white label on a card that white reads
- * on (3:1), near-black ones on a light card. The cards lie below the middle of the screen, on the gradient's edge color,
- * so the style is computed from it.
+ * The info cards over a colored profile's page, as iOS draws them ({@code ProfileCardStyle}): the page's color under the
+ * card darkened (black in overlay blend, then black), so the card is a darker, solid pane of the page; on the darkest
+ * pages it is lifted with white instead. White values, and a soft label lifted toward white until it reads (contrast
+ * 3.5:1) and is barely tinted (saturation at most 0.3). The cards lie below the middle of the screen, on the gradient's
+ * edge color, so the style is computed from it.
  */
 public final class ProfileCardStyle {
 
@@ -42,19 +42,31 @@ public final class ProfileCardStyle {
         }
         final float[] e = rgb(edge);
         final float lightness = lightness(e);
-        final float[] card;
-        if (lightness > 80f) {
-            // a very light page: a lighter card would vanish, it goes a little darker
-            card = mix(e, BLACK, 0.07f);
+        final float darken, shade, lift;
+        if (lightness < 26f) {
+            darken = 0f;
+            shade = 0f;
+            lift = 0.06f;
         } else {
-            // brighter on the darkest pages, so the card still shows
-            final float lift = lightness < 26f ? 0.14f : 0.11f;
-            card = mix(e, WHITE, lift);
+            final float x = clamp((lightness - 52f) / (66f - 52f));
+            final float t = x * x * (3f - 2f * x);
+            darken = 0.2f * DEPTH;
+            shade = (0.1f + 0.08f * t) * DEPTH;
+            lift = 0f;
         }
+        final float[] card = mix(mix(overlay(e, BLACK, darken), BLACK, shade), WHITE, lift);
         final ProfileCardStyle style;
         if (contrast(WHITE, card) >= 3f) {
-            style = new ProfileCardStyle(toColor(card), 0xB3FFFFFF, 0xFFFFFFFF, 0x26FFFFFF, false);
+            final float[] soft = overlay(overlay(card, WHITE, 1f), WHITE, 0.5f);
+            float[] label = soft;
+            float k = 0f;
+            while ((saturation(label) > 0.3f || contrast(label, card) < 3.5f) && k < 0.7f) {
+                k += 0.02f;
+                label = mix(soft, WHITE, k);
+            }
+            style = new ProfileCardStyle(toColor(card), toColor(label), 0xFFFFFFFF, 0x26FFFFFF, false);
         } else {
+            // a card white does not read on (iOS has none so light): near-black texts
             style = new ProfileCardStyle(toColor(card), 0x99000000, 0xE6000000, 0x1F000000, true);
         }
         cachedEdge = edge;
@@ -62,8 +74,28 @@ public final class ProfileCardStyle {
         return style;
     }
 
+    /** iOS's prototype darkens to this share of the mock's depth. */
+    private static final float DEPTH = 0.6f;
+
     private static final float[] BLACK = {0f, 0f, 0f};
     private static final float[] WHITE = {1f, 1f, 1f};
+
+    /** An overlay blend of {@code blend} at {@code amount}, per sRGB channel. */
+    private static float[] overlay(float[] base, float[] blend, float amount) {
+        final float[] out = new float[3];
+        for (int i = 0; i < 3; i++) {
+            final float b = base[i], src = blend[i];
+            final float overlaid = b < 0.5f ? 2f * b * src : 1f - 2f * (1f - b) * (1f - src);
+            out[i] = b + (overlaid - b) * amount;
+        }
+        return out;
+    }
+
+    private static float saturation(float[] c) {
+        final float high = Math.max(c[0], Math.max(c[1], c[2]));
+        final float low = Math.min(c[0], Math.min(c[1], c[2]));
+        return high > 0f ? (high - low) / high : 0f;
+    }
 
     private static float[] mix(float[] a, float[] b, float t) {
         return new float[]{a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
