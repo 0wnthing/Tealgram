@@ -314,7 +314,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
     public void setActive(boolean f) {
         super.setActive(f);
         if (!f) {
-            cancelTouch();
+            cancelOrbitTouch();
         }
         wake();
     }
@@ -360,9 +360,34 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (spinState == SPIN_HANDED_OFF && handOffTarget != null) {
+            // The page's scroll had the drag: it ends it.
+            final long now = android.os.SystemClock.uptimeMillis();
+            final MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+            handOffTarget.dispatchTouchEvent(cancel);
+            cancel.recycle();
+        }
         cancelTouch();
         for (Drop drop : drops.values()) {
             drop.detach();
+        }
+        // The lens's captures hold the header's last frame: let it go.
+        if (Build.VERSION.SDK_INT >= 33) {
+            discardLensNodes();
+        }
+    }
+
+    @RequiresApi(33)
+    private void discardLensNodes() {
+        if (lensBackNode != null) {
+            ((RenderNode) lensBackNode).discardDisplayList();
+            ((RenderNode) lensFrontNode).discardDisplayList();
+        }
+        lensSourcesFrameMs = -1;
+        for (Drop drop : drops.values()) {
+            if (drop.lensNode != null) {
+                ((RenderNode) drop.lensNode).discardDisplayList();
+            }
         }
     }
 
@@ -409,7 +434,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         orbit.boundsRight = getWidth() / u;
         orbit.boundsBottom = Math.max(expandY, getHeight() * 0.3f) / u;
         if (!inputs.gates.isInteractive) {
-            cancelTouch();
+            // The drops stop taking the finger; a drag already handed to the page's scroll goes on to its end.
+            cancelOrbitTouch();
         }
         hasLayout = getWidth() > 0;
     }
@@ -471,6 +497,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         clockRunning = needsFrames();
     }
 
+    private final HashSet<String> validIds = new HashSet<>();
+
     private void layoutDrops(double dt) {
         backOrder.clear();
         frontOrder.clear();
@@ -478,7 +506,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         clubLightCount = 0;
         final int glintsBefore = glintLightCount;
         glintLightCount = 0;
-        final HashSet<String> valid = new HashSet<>();
+        final HashSet<String> valid = validIds;
+        valid.clear();
         for (int i = 0; i < moments.size(); i++) {
             final ProfileOrbit.Moment m = moments.get(i);
             valid.add(m.id);
@@ -642,8 +671,9 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         }
 
         private int idOf(Drop drop) {
+            // By id: update() makes new Gift objects for the same gifts, the drop keeps the one it was made with.
             for (int i = 0; i < gifts.size(); i++) {
-                if (gifts.get(i) == drop.gift) {
+                if (gifts.get(i).id == drop.gift.id) {
                     return i;
                 }
             }
@@ -754,7 +784,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
 
         /** The drops' light on the round avatar's rim (only while the photo is a circle; it fades as it opens and as the drops are drawn in). */
         private void drawRim(Canvas canvas) {
-            if (Build.VERSION.SDK_INT < 33 || rimFailed || lightCount == 0) {
+            // A software canvas (a snapshot) cannot draw a RuntimeShader: no rim light there, and none lost for the screen.
+            if (Build.VERSION.SDK_INT < 33 || rimFailed || lightCount == 0 || !canvas.isHardwareAccelerated()) {
                 return;
             }
             final double rimAlpha = (1.0 - ProfileCurve.smooth(ProfileCurve.ramp(inputs.expand, 0.0, 0.1))) * (1.0 - inputs.gates.suck) * shownFade;
@@ -766,6 +797,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
 
         @RequiresApi(33)
         private void drawRimShader(Canvas canvas, float rimAlpha) {
+            final int count = canvas.save();
             try {
                 if (rimShader == null) {
                     rimShader = new RuntimeShader(ProfileGiftDropShaders.LIGHT);
@@ -781,15 +813,15 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 rimShader.setFloatUniform("uDrops", rimUniforms);
                 rimShader.setFloatUniform("uCount", lightCount);
                 rimPaint.setAlpha((int) (255 * rimAlpha));
-                canvas.save();
                 canvas.translate(avatarCX, avatarCY);
                 canvas.scale(u, u);
                 final float side = radius * 1.04f + 8f;
                 canvas.drawRect(-side, -side, side, side, rimPaint);
-                canvas.restore();
             } catch (Throwable e) {
                 FileLog.e(e);
                 rimFailed = true;
+            } finally {
+                canvas.restoreToCount(count);
             }
         }
 
@@ -822,6 +854,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         private RuntimeShader bodyShader, frontShader;
         private Paint bodyPaint, frontPaint;
         private boolean shaderFailed;
+        private boolean atlasFailed;
         private Bitmap shaderAtlas;
         private final float[] starUniforms = new float[ProfileGiftDropShaders.MAX_STARS * ProfileGiftSparkles.STRIDE];
 
@@ -893,26 +926,34 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
             final float px = (float) (x * u);
             final float py = (float) (y * u);
             if (!shaderFailed && lensEnabled(canvas)) {
+                final int count = canvas.save();
                 try {
                     drawLens(canvas, front);
                 } catch (Throwable e) {
                     FileLog.e(e);
                     lensFailed = true;
+                } finally {
+                    canvas.restoreToCount(count);
                 }
             }
-            canvas.save();
+            final int count = canvas.save();
             canvas.translate(px, py);
-            final boolean shaded = Build.VERSION.SDK_INT >= 33 && !shaderFailed && drawShader(canvas, true);
-            if (!shaded) {
+            if (Build.VERSION.SDK_INT < 33) {
+                // Before Android 13 (no AGSL): the simple glass ball. Never on 13 and up.
                 drawFallbackBody(canvas);
-            }
-            drawSticker(canvas);
-            if (shaded) {
-                drawShader(canvas, false);
-            } else {
+                drawSticker(canvas);
                 drawFallbackFront(canvas);
+            } else {
+                // Android 13 and up: the liquid glass. The framework refuses a RuntimeShader on a software canvas (a
+                // snapshot such as the blur behind a sheet): there the drop is its sticker alone for that one drawing,
+                // and the glass stays for the screen. A shader that fails to build shows the sticker too, not the ball.
+                final boolean shaded = canvas.isHardwareAccelerated() && !shaderFailed && drawShader(canvas, true);
+                drawSticker(canvas);
+                if (shaded) {
+                    drawShader(canvas, false);
+                }
             }
-            canvas.restore();
+            canvas.restoreToCount(count);
         }
 
         private Object lensNode;
@@ -981,15 +1022,32 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         }
 
         private boolean drawShader(Canvas canvas, boolean body) {
-            if (Build.VERSION.SDK_INT < 33) {
+            if (Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated()) {
                 return false;
             }
+            final int count = canvas.save();
             try {
                 return drawShader33(canvas, body);
             } catch (Throwable e) {
                 FileLog.e(e);
                 shaderFailed = true;
                 return false;
+            } finally {
+                canvas.restoreToCount(count);
+            }
+        }
+
+        /** The gift's symbol for the stars, once loaded; a symbol that fails to load leaves the stars as halos only. */
+        private Bitmap atlasBitmap() {
+            if (atlas == null || atlasFailed) {
+                return null;
+            }
+            try {
+                return atlas.get();
+            } catch (Throwable e) {
+                FileLog.e(e);
+                atlasFailed = true;
+                return null;
             }
         }
 
@@ -1004,7 +1062,7 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 frontPaint.setShader(frontShader);
                 setIcon(null);
             }
-            final Bitmap icon = atlas != null ? atlas.get() : null;
+            final Bitmap icon = atlasBitmap();
             if (icon != null && icon != shaderAtlas) {
                 setIcon(icon);
             }
@@ -1022,10 +1080,9 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
             shader.setFloatUniform("uStarCount", Math.min(starCount, ProfileGiftDropShaders.MAX_STARS));
             paint.setAlpha((int) (255 * Math.min(1.0, alpha)));
             final float side = drawSide();
-            canvas.save();
+            // The caller restores the canvas, also if this throws.
             canvas.scale(u, u);
             canvas.drawRect(-side, -side, side, side, paint);
-            canvas.restore();
             return true;
         }
 
@@ -1033,6 +1090,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
         private void setIcon(Bitmap icon) {
             final Bitmap bitmap = icon != null ? icon : Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             final BitmapShader child = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            // Sampled linearly, as iOS's sampler does: the default would follow the paint, which does not filter.
+            child.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
             bodyShader.setInputShader("uIcon", child);
             frontShader.setInputShader("uIcon", child);
             shaderAtlas = icon;
@@ -1242,6 +1301,15 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
                 return true;
         }
         return true;
+    }
+
+    /** A grab or a spin ends (the drops stop taking touches); a drag handed off to the page's scroll goes on. */
+    private void cancelOrbitTouch() {
+        if (spinState == SPIN_HANDED_OFF) {
+            orbit.cancelTouch();
+            return;
+        }
+        cancelTouch();
     }
 
     private void cancelTouch() {

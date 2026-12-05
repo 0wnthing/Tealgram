@@ -430,6 +430,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ProfileStoriesView storyView;
     public ProfileGiftsView giftsView;
     private ProfileMusicDance musicDance;
+    /** This screen is Profile v2 (read once as the view is made: the kill switch takes effect at the next open). */
+    private boolean isProfileV2;
 
     private ProfileMusicDance.Host createMusicDanceHost() {
         return new ProfileMusicDance.Host() {
@@ -475,6 +477,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             public void orbitsOffsetOnBackdrop(float[] out) {
+                if (avatarContainer2 == null || giftsView == null || topView == null) {
+                    out[0] = out[1] = 0f;
+                    return;
+                }
                 out[0] = avatarContainer2.getX() + giftsView.getX() - topView.getX();
                 out[1] = avatarContainer2.getY() + giftsView.getY() - topView.getY();
             }
@@ -2666,6 +2672,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public View createView(Context context) {
+        // Profile v2 or today's profile, decided once for this screen: the gifts, the music island and the dance agree.
+        isProfileV2 = ProfileV2.isEnabled(currentAccount);
         Theme.createProfileResources(context);
         Theme.createChatResources(context, false);
         BaseFragment lastFragment = parentLayout.getLastFragment();
@@ -3959,7 +3967,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 musicView.setMusicDocument(userInfo.saved_music);
             }
             musicView.setOnClickListener(v -> {
-                if (ProfileV2.isEnabled(currentAccount) && isThisPeerMusicCurrent()) {
+                if (isProfileV2 && isThisPeerMusicCurrent()) {
                     // Profile v2: a tap on the island plays or pauses this peer's music, as on iOS; a long press opens the playlist
                     if (MediaController.getInstance().isMessagePaused()) {
                         MediaController.getInstance().playMessage(MediaController.getInstance().getPlayingMessageObject());
@@ -3968,9 +3976,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                     return;
                 }
-                openSavedMusic(!ProfileV2.isEnabled(currentAccount));
+                openSavedMusic(!isProfileV2);
             });
-            if (ProfileV2.isEnabled(currentAccount)) {
+            if (isProfileV2) {
                 musicView.setOnLongClickListener(v -> {
                     v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     openSavedMusic(true);
@@ -5738,7 +5746,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             avatarImage.setHasStories(needInsetForStories());
         }
         avatarContainer2.addView(storyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        if (ProfileV2.isEnabled(currentAccount)) {
+        if (isProfileV2) {
             // Profile v2: the gifts orbit the avatar, behind it in this view and in front of it in the front view.
             giftsView = new ProfileGiftOrbitsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
         } else {
@@ -5778,13 +5786,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (avatarGooey == null || giftsView == null || avatarGooey.getVisibility() != View.VISIBLE || avatarGooey.getAlpha() <= 0f) {
                         return;
                     }
-                    canvas.save();
+                    final int count = canvas.save();
                     canvas.translate(avatarGooey.getX() - giftsView.getX(), avatarGooey.getY() - giftsView.getY());
                     if (avatarGooey.getAlpha() < 1f) {
                         canvas.saveLayerAlpha(0, 0, avatarGooey.getWidth(), avatarGooey.getHeight(), (int) (0xFF * avatarGooey.getAlpha()));
                     }
                     avatarGooey.draw(canvas);
-                    canvas.restore();
+                    canvas.restoreToCount(count);
                 }
             });
             musicDance = new ProfileMusicDance(currentAccount, getDialogId(), AndroidUtilities.density * 0.8f, createMusicDanceHost(), topView, avatarImage, (ProfileGiftOrbitsView) giftsView);
