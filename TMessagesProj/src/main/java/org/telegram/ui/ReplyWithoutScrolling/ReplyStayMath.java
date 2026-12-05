@@ -45,21 +45,12 @@ public final class ReplyStayMath {
     }
 
     /**
-     * The extra unread counter of the "scroll down" button: one more for a message that stays, only when the button
-     * already shows a counter (it is visual only and goes away with the counter when the chat reaches its end).
-     */
-    public static int counterAfterStay(int counter) {
-        return counter > 0 ? counter + 1 : counter;
-    }
-
-    /**
-     * The same when the sent messages were added to the loaded list: the stock code has already counted every new
-     * message, the sent ones included ({@code after}), so they are taken back out and the send counts once, and only when
-     * the counter was showing before ({@code before > 0}).
+     * The "scroll down" counter after a send that kept the chat in place. Your own messages are never unread: the stock
+     * code counts every new message added to the loaded list ({@code after}), the ones just sent included, so those
+     * ({@code sent}) are taken back out; new incoming messages of the same batch still count.
      */
     public static int counterAfterStay(int before, int after, int sent) {
-        final int others = Math.max(0, after - before - sent);
-        return before + others + (before > 0 && sent > 0 ? 1 : 0);
+        return before + Math.max(0, after - before - sent);
     }
 
     /**

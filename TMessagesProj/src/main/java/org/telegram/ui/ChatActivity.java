@@ -27017,8 +27017,8 @@ public class ChatActivity extends BaseFragment implements
                 }
                 if (obj.isOut() && obj.wasJustSent) {
                     if (replyStayKeeps) {
-                        // Reply Without Scrolling: the end of the chat isn't loaded; it stays unloaded and the chat stays here
-                        replyStayCountSent();
+                        // Reply Without Scrolling: the end of the chat isn't loaded; it stays unloaded and the chat stays
+                        // here (your own message doesn't count as unread)
                         return;
                     }
                     scrollToLastMessage(true, false);
@@ -27497,7 +27497,7 @@ public class ChatActivity extends BaseFragment implements
                         }
                     } else {
                         if (replyStayKeeps) {
-                            // Reply Without Scrolling: the chat stays; the "scroll down" counter, if shown, counts the sent message
+                            // Reply Without Scrolling: the chat stays; your own sent messages don't count as unread
                             newUnreadMessageCount = ReplyStayMath.counterAfterStay(replyStayUnreadBefore, newUnreadMessageCount, replyStaySentCount);
                         }
                         if (newUnreadMessageCount != 0 && sideControlsButtonsLayout != null) {
@@ -35738,15 +35738,6 @@ public class ChatActivity extends BaseFragment implements
             final int account = currentAccount;
             // after the keyboard has gone, or almost at once without it, as in the concept
             AndroidUtilities.runOnUIThread(() -> ReplyStayIndex.getInstance(account).register(dialogId, sourceId, sent), keyboardWasOpen ? 450 : 20);
-        }
-    }
-
-    /** A message stayed while the chat's end isn't loaded: the "scroll down" counter, if shown, counts it. */
-    private void replyStayCountSent() {
-        newUnreadMessageCount = ReplyStayMath.counterAfterStay(newUnreadMessageCount);
-        if (newUnreadMessageCount != 0 && sideControlsButtonsLayout != null && prevSetUnreadCount != newUnreadMessageCount) {
-            prevSetUnreadCount = newUnreadMessageCount;
-            sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, newUnreadMessageCount, true);
         }
     }
 

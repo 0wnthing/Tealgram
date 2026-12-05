@@ -7,10 +7,10 @@ package org.telegram.ui.ReplyWithoutScrolling;
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.RectF;
 import android.text.TextUtils;
 import android.view.MotionEvent;
+import android.view.SoundEffectConstants;
 import android.view.View;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -18,64 +18,72 @@ import org.telegram.messenger.Emoji;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ButtonBounce;
+import org.telegram.ui.Components.ReplyMessageLine;
 import org.telegram.ui.Components.Text;
 
 /**
- * The "Your reply" plate of one message cell: the stock reply block (a colored line, the title and the beginning of the
- * reply) on the wallpaper's service backdrop, under the original's bubble, on the bubble's side. One reply reads
- * "Your reply", several "Your N replies" (the preview shows the latest one), a failed one "Not sent · Tap to retry" in red.
- * <p>
- * The cell owns the drawing of the backdrop (it has the service shader); this class lays out the texts, keeps the
- * plate's rect for touches and gives the press effect.
+ * The "Your reply" plate of one message cell: Telegram's own reply block (the colored line, the tinted background, the
+ * name and the beginning of the message, drawn with {@link ReplyMessageLine} and the reply paints) at the bottom of the
+ * original's bubble, with the name replaced by "Your reply" ("Your N replies" for several, the preview showing the latest)
+ * in violet, or "Not sent" with "Tap to retry" in red for a failed reply.
  */
 public final class ReplyStayPlate {
 
-    /** Between the bubble's body (or the sticker, or the bot buttons under the bubble) and the plate. */
-    public static final int GAP_TOP_DP = 3;
-    public static final int HEIGHT_DP = 42;
-    public static final int GAP_BOTTOM_DP = 4;
-    /** Left of the texts: the inset, the line and the space after it. */
-    private static final int TEXT_LEFT_DP = 10 + 3 + 8;
-    private static final int TEXT_RIGHT_DP = 12;
-
-    private static final int LINE_COLOR = 0xFFA78BFA;
-    private static final int LINE_COLOR_FAILED = 0xFFFF6B6B;
+    /** Above the block (under the message's time row) and below it (to the bubble's edge). */
+    private static final int GAP_TOP_DP = 2;
+    private static final int GAP_BOTTOM_DP = 7;
+    /** Inside the block: after the line on the left, and on the right. */
+    private static final int TEXT_LEFT_DP = 10;
+    private static final int TEXT_RIGHT_DP = 8;
 
     private final View parent;
     private final ButtonBounce bounce;
-    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    public final ReplyMessageLine line;
 
     private Text title;
     private Text preview;
     private boolean failed;
-    private float width;
+    private float textWidth;
     private boolean pressed;
-    /** Where the plate was drawn last, in the cell's content coordinates (as {@code ChatMessageCell.getEventY}). */
+    /** The block as last drawn, in the cell's content coordinates (as {@code ChatMessageCell.getEventY}). */
     public final RectF rect = new RectF();
     /** False while the plate goes away (its texts stay for the fade-out). */
     public boolean visible;
 
     public ReplyStayPlate(View parent) {
         this.parent = parent;
-        this.bounce = new ButtonBounce(parent, 1f, 3f);
-    }
-
-    /** The cell's height under the bubble taken by the plate. */
-    public static int padding() {
-        return dp(GAP_TOP_DP + HEIGHT_DP + GAP_BOTTOM_DP);
-    }
-
-    public float getWidth() {
-        return width;
+        this.bounce = new ButtonBounce(parent, 2.0f, 2.0f);
+        this.line = new ReplyMessageLine(parent);
     }
 
     public boolean isFailed() {
         return failed;
     }
 
-    /** Lays the plate out for {@code plate}; {@code maxWidth} is the widest it may be. */
-    public void set(ReplyStayIndex.Plate plate, int maxWidth) {
+    /** The block's height, from the reply paints (as the stock reply block's). */
+    public int blockHeight() {
+        return (int) (dp(11) + (title != null ? title.getHeight() : Theme.chat_replyNamePaint.getTextSize()) + (preview != null ? preview.getHeight() : Theme.chat_replyTextPaint.getTextSize()));
+    }
+
+    /** The height the plate adds at the bottom of the bubble. */
+    public int innerHeight() {
+        return dp(GAP_TOP_DP + GAP_BOTTOM_DP) + blockHeight();
+    }
+
+    /** Where the block starts under the area the plate adds at the bottom of the bubble. */
+    public static int blockTopInArea() {
+        return dp(GAP_TOP_DP);
+    }
+
+    /** The width the block's texts would like, with the block's own paddings (not the bubble's). */
+    public int neededWidth() {
+        return (int) Math.ceil(dp(3 + TEXT_LEFT_DP + TEXT_RIGHT_DP) + textWidth);
+    }
+
+    /** Lays the plate out for {@code plate}. */
+    public void set(ReplyStayIndex.Plate plate, Theme.ResourcesProvider resourcesProvider) {
         visible = true;
         final ReplyStayIndex.Reply shown = plate.shown();
         failed = plate.hasFailed();
@@ -89,12 +97,13 @@ public final class ReplyStayPlate {
             titleText = count > 1 ? LocaleController.formatPluralString("ReplyStayReplies", count) : LocaleController.getString(R.string.ReplyStayYourReply);
             previewText = previewOf(shown == null ? null : shown.message);
         }
-        title = new Text(titleText, 13, AndroidUtilities.bold());
-        final Text p = new Text("", 13);
+        title = new Text(titleText, 14, AndroidUtilities.bold()).setTextSizePx(Theme.chat_replyNamePaint.getTextSize());
+        final Text p = new Text("", 14).setTextSizePx(Theme.chat_replyTextPaint.getTextSize());
         p.setText(Emoji.replaceEmoji(previewText, p.paint.getFontMetricsInt(), false));
         preview = p;
-        // the width the texts would like; the cell widens it to the bubble's and the texts fade out at its end
-        width = Math.min(maxWidth, dp(TEXT_LEFT_DP + TEXT_RIGHT_DP) + Math.max(dp(80), Math.max(title.getCurrentWidth(), preview.getCurrentWidth())));
+        textWidth = Math.max(title.getCurrentWidth(), preview.getCurrentWidth());
+        final boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
+        line.setSimpleColor(Theme.getColor(failed ? Theme.key_text_RedBold : Theme.key_avatar_nameInMessageViolet, resourcesProvider), dark);
     }
 
     private static CharSequence previewOf(MessageObject message) {
@@ -116,32 +125,29 @@ public final class ReplyStayPlate {
         return s;
     }
 
-    /** The texts and the line, after the cell drew the backdrop into {@link #rect}. */
-    public void drawContent(Canvas canvas, int textColor, float alpha) {
-        if (title == null || preview == null) {
+    /** Draws the block into {@link #rect} (set by the cell). */
+    public void draw(Canvas canvas, int textColor, float alpha) {
+        if (title == null || preview == null || alpha <= 0f) {
             return;
         }
-        final float r = dp(1.5f);
-        linePaint.setColor(failed ? LINE_COLOR_FAILED : LINE_COLOR);
-        linePaint.setAlpha((int) (255 * alpha));
-        final float lineLeft = rect.left + dp(10);
-        canvas.drawRoundRect(lineLeft, rect.top + dp(7), lineLeft + dp(3), rect.bottom - dp(7), r, r, linePaint);
-        final float textLeft = rect.left + dp(TEXT_LEFT_DP);
-        final float textWidth = Math.max(dp(20), rect.right - dp(TEXT_RIGHT_DP) - textLeft);
-        title.ellipsize(textWidth);
-        preview.ellipsize(textWidth);
-        // two lines centered in the plate, as in the stock reply block
-        title.draw(canvas, textLeft, rect.top + dp(13), failed ? LINE_COLOR_FAILED : textColor, alpha);
-        preview.draw(canvas, textLeft, rect.top + dp(29), textColor, alpha * .85f);
-    }
-
-    /** The press effect: the plate shrinks to 0.95 while it is held. */
-    public float getScale() {
-        return bounce.getScale(.05f);
+        canvas.save();
+        final float s = bounce.getScale(0.0125f);
+        canvas.scale(s, s, rect.centerX(), rect.centerY());
+        line.drawBackground(canvas, rect, 6, 6, 6, alpha);
+        line.drawLine(canvas, rect, alpha);
+        final float textLeft = rect.left + dp(3 + TEXT_LEFT_DP - 2);
+        final float maxText = Math.max(dp(20), rect.right - dp(TEXT_RIGHT_DP) - textLeft);
+        title.ellipsize(maxText);
+        preview.ellipsize(maxText);
+        final float titleCy = rect.top + dp(5.5f) + title.getHeight() / 2f;
+        final float previewCy = rect.bottom - dp(5.5f) - preview.getHeight() / 2f;
+        title.draw(canvas, textLeft, titleCy, line.getColor(), alpha);
+        preview.draw(canvas, textLeft, previewCy, textColor, alpha);
+        canvas.restore();
     }
 
     /**
-     * A touch on the plate; {@code y} is in the cell's content coordinates. Returns whether the plate takes the touch,
+     * A touch on the block; {@code y} is in the cell's content coordinates. Returns whether the block takes the touch,
      * and calls {@code onTap} on a release over it.
      */
     public boolean onTouch(int action, float x, float y, Runnable onTap) {
@@ -172,16 +178,13 @@ public final class ReplyStayPlate {
             pressed = false;
             bounce.setPressed(false);
             if (inside && onTap != null) {
-                parent.playSoundEffect(android.view.SoundEffectConstants.CLICK);
+                parent.playSoundEffect(SoundEffectConstants.CLICK);
                 onTap.run();
             }
             return true;
         }
-        if (action == MotionEvent.ACTION_CANCEL) {
-            pressed = false;
-            bounce.setPressed(false);
-            return true;
-        }
+        pressed = false;
+        bounce.setPressed(false);
         return true;
     }
 }

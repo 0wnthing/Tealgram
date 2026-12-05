@@ -1084,10 +1084,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     /** Reply Without Scrolling: the "Your reply" plate under the bubble (ui/ReplyWithoutScrolling). */
     ReplyStayPlate replyStayPlate;
     private int replyStayVersion;
-    public int replyStayPadding;
-    /** This cell's bubble as last drawn (the bubble drawables are shared between cells). */
-    private final Rect replyStayBubbleBounds = new Rect();
-    private boolean replyStayBubbleMediaType;
+    /** The height the "Your reply" block adds at the bottom of the bubble (0 without one). */
+    public int replyStayInnerHeight;
 
     public TopicSeparator topicSeparator;
     public int topicSeparatorTopPadding;
@@ -10247,6 +10245,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (hasFactCheck() && currentPosition != null) {
                 totalHeight += dp(2 + (reactionsLayoutInBubble.isEmpty ? 18 : 0)) + factCheck.contentHeight;
             }
+            // Reply Without Scrolling: the "Your reply" block at the bottom of the bubble, under the time
+            replyStayInnerHeight = layoutReplyStayPlate(replyStay);
+            totalHeight += replyStayInnerHeight;
             if (drawPinnedBottom && drawPinnedTop) {
                 totalHeight -= dp(2);
             } else if (drawPinnedBottom) {
@@ -12301,7 +12302,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         updateSelectionTextPosition();
 
-        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding + replyStayPadding;
+        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding;
         int resultHeight = normHeight;
         ChatActivityDraftMessageMeasureController botDraftHeightController = getDraftMessageMeasureController();
         if (botDraftHeightController != null) {
@@ -13332,6 +13333,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (currentMessagesGroup == null && factCheck != null) {
             factCheck.draw(canvas, 1f);
         }
+        drawReplyStayPlate(canvas);
 
         if (hasOldCaptionPreview) {
             int linkX;
@@ -13345,7 +13347,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             } else {
                 linkX = backgroundDrawableLeft + dp(currentMessageObject.isOutOwner() ? 11 : 17);
             }
-            float startY = totalHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(8 + 3);
+            float startY = totalHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(8 + 3) - replyStayInnerHeight;
             float linkPreviewY = startY;
 
             Theme.chat_replyLinePaint.setColor(getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outPreviewLine : Theme.key_chat_inPreviewLine));
@@ -13684,6 +13686,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             reactionsLayoutInBubble.y = getBackgroundDrawableBottom() - dp(10) - reactionsLayoutInBubble.height;
             reactionsLayoutInBubble.y -= (drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(currentMessageObject.type == MessageObject.TYPE_PAID_MEDIA && hasCaptionLayout() ? 28 : 43)) : 0);
+            reactionsLayoutInBubble.y -= replyStayInnerHeight;
             if (hasNewLineForTime && !(drawForwardedName && hasLinkPreview && documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO)) {
                 reactionsLayoutInBubble.y -= dp(16);
             }
@@ -13705,7 +13708,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         timeYOffset -= dp(16);
                     }
                 } else {
-                    timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0);
+                    timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0) - replyStayInnerHeight;
                 }
             }
             reactionsLayoutInBubble.y = (int) (isCompactTimeInName() ? getCompactNameTimeY() : shouldDrawTimeOnMedia() ? getPhotoBottom() + additionalTimeOffsetY - dp(7.3f) - timeLayout.getHeight() : layoutHeight - dp(pinnedBottom || pinnedTop ? 7.5f : 6.5f) - timeLayout.getHeight() + timeYOffset);
@@ -14448,7 +14451,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             captionY = y + AndroidUtilities.lerp(h + dp(6), (captionLayout == null ? 0 : -captionLayout.textHeight()) - dp(4), mediaAbove());
         } else if (hasOldCaptionPreview) {
             captionX = backgroundDrawableLeft + dp(currentMessageObject.isOutOwner() ? 11 : 17) + captionOffsetX;
-            captionYBelow = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(17) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0);
+            captionYBelow = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(17) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - replyStayInnerHeight;
             captionY = AndroidUtilities.lerp(
                 captionYBelow,
                 dp(9) + namesOffset,
@@ -14461,7 +14464,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             } else {
                 captionX = backgroundDrawableLeft + dp(currentMessageObject.isOutOwner() || mediaBackground || drawPinnedBottom ? 11 : 17) + captionOffsetX;
             }
-            captionYBelow = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall ? reactionsLayoutInBubble.totalHeight : 0);
+            captionYBelow = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - replyStayInnerHeight - (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall ? reactionsLayoutInBubble.totalHeight : 0);
             captionY = AndroidUtilities.lerp(
                 captionYBelow,
                 dp(9) + namesOffset,
@@ -17320,6 +17323,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (drawCommentButton) {
             h += getCommentButtonHeight();
         }
+        h += replyStayInnerHeight;
         if (!reactionsLayoutInBubble.isEmpty && currentMessageObject.shouldDrawReactionsInLayout()) {
             h += reactionsLayoutInBubble.totalHeight;
         }
@@ -17447,9 +17451,6 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (drawable == currentBackgroundDrawable) {
                 // the bubble drawables are shared between cells: keep this cell's bounds for the pkpass part
                 pkPassBubbleBounds.set(drawable.getBounds());
-                // and for the "Your reply" plate, which lines up with the bubble's body under it
-                replyStayBubbleBounds.set(drawable.getBounds());
-                replyStayBubbleMediaType = currentBackgroundDrawable.isMediaType();
             }
         }
     }
@@ -18512,9 +18513,6 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (bottomActionText != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             return true;
         }
-        if (hasReplyStayPlateToDraw()) {
-            return true;
-        }
         if (topicSeparator != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_TOP) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             return true;
         }
@@ -18576,15 +18574,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     // region Reply Without Scrolling (ui/ReplyWithoutScrolling): the "Your reply" plate under the original of a far reply
 
-    public int getReplyStayPadding() {
-        if (transitionParams.animateReplyStayPadding) {
-            return lerp(transitionParams.animateReplyStayPaddingFrom, replyStayPadding, transitionParams.animateChangeProgress);
-        }
-        return replyStayPadding;
-    }
-
     private ReplyStayIndex.Plate replyStayPlateFor(MessageObject messageObject, MessageObject.GroupedMessages groupedMessages) {
-        // albums keep today's layout: a plate would have to stretch every cell of the group's bottom row
+        // albums keep today's layout: the block would have to stretch the group's bottom row
         if (groupedMessages != null || messageObject == null || messageObject.getId() <= 0 || messageObject.preview || messageObject.scheduled) {
             return null;
         }
@@ -18595,110 +18586,66 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return index.get(messageObject.getDialogId(), messageObject.getId());
     }
 
-    private void updateReplyStayPlate(ReplyStayIndex.Plate plate, int version) {
-        if (version != replyStayVersion) {
-            replyStayBubbleBounds.setEmpty();
-        }
-        replyStayVersion = version;
-        final int oldPadding = replyStayPadding;
-        if (plate == null) {
-            replyStayPadding = 0;
+    /**
+     * Lays out the "Your reply" block for this bubble and returns the height it adds at the bottom of the bubble (the
+     * time stays where it was, above it, as with the comments button). Only for messages in a bubble: photos and videos
+     * without a caption, stickers, round videos and big emoji have none to put it in. The bubble is widened when it is
+     * narrower than the block wants.
+     */
+    private int layoutReplyStayPlate(ReplyStayIndex.Plate plate) {
+        if (plate == null || mediaBackground || drawCommentButton || currentPosition != null || isCompactLayout() || currentMessageObject == null
+            || currentMessageObject.isAnyKindOfSticker() || currentMessageObject.isRoundVideo() || currentMessageObject.isSponsored()) {
             if (replyStayPlate != null) {
                 replyStayPlate.visible = false;
             }
-        } else {
-            if (replyStayPlate == null) {
-                replyStayPlate = new ReplyStayPlate(this);
+            return 0;
+        }
+        if (replyStayPlate == null) {
+            replyStayPlate = new ReplyStayPlate(this);
+        }
+        replyStayPlate.set(plate, resourcesProvider);
+        // the block's insets inside the bubble are the stock reply block's: 10 dp, plus the tail's 6 dp on its side
+        final int insets = dp(10 + 10 + 6) + 2 * getExtraTextX() + dp(3) + (drawPinnedBottom ? dp(6) : 0);
+        final int widest = Math.max(backgroundWidth, Math.min(dp(300), getParentWidth() - dp(isAvatarVisible ? 110 : 62)));
+        final int wanted = Math.min(widest, replyStayPlate.neededWidth() + insets);
+        if (backgroundWidth < wanted) {
+            backgroundWidth = wanted;
+        }
+        return replyStayPlate.innerHeight();
+    }
+
+    private void updateReplyStayPlate(ReplyStayIndex.Plate plate, int version) {
+        replyStayVersion = version;
+        if (plate == null) {
+            replyStayInnerHeight = 0;
+            if (replyStayPlate != null) {
+                replyStayPlate.visible = false;
             }
-            final int maxWidth = Math.max(dp(150), getParentWidth() - dp(72));
-            replyStayPlate.set(plate, maxWidth);
-            replyStayPadding = ReplyStayPlate.padding();
-        }
-        if (oldPadding != replyStayPadding && !inLayout) {
-            requestLayout();
         }
     }
 
-    private boolean hasReplyStayPlateToDraw() {
-        return replyStayPlate != null && currentMessageObject != null && (replyStayPlate.visible || transitionParams.animateReplyStayPadding);
-    }
-
-    /** Whether the message is drawn in a bubble (not a sticker, a round video or a big emoji on the wallpaper). */
-    private boolean replyStayHasBubble() {
-        return drawBackground && currentMessageObject != null && !currentMessageObject.isAnyKindOfSticker() && !currentMessageObject.isRoundVideo()
-            && currentMessageObject.type != MessageObject.TYPE_EMOJIS && !replyStayBubbleBounds.isEmpty() && !hasInlineBotButtons();
-    }
-
+    /** The block, inside the bubble at its bottom, where the stock reply block would be at its top. */
     private void drawReplyStayPlate(Canvas canvas) {
-        if (!hasReplyStayPlateToDraw()) {
+        if (replyStayPlate == null || currentMessageObject == null || currentMessagesGroup != null) {
+            return;
+        }
+        final boolean animating = transitionParams.animateReplyStayHeight;
+        if (!replyStayPlate.visible && !animating) {
             return;
         }
         float appear = 1f;
-        if (transitionParams.animateReplyStayPadding) {
+        if (animating) {
             appear = replyStayPlate.visible ? transitionParams.animateChangeProgress : 1f - transitionParams.animateChangeProgress;
         }
-        final float alpha = (transitionParams.ignoreAlpha ? timeAlpha : getAlpha()) * appear;
-        if (alpha <= 0f) {
+        if (appear <= 0f) {
             return;
         }
-        final boolean out = currentMessageObject.isOutOwner() && !isCompactLayout();
-        // the plate's column: the bubble's body (its tail and shadow padding left out, as MessageDrawable draws it), or
-        // the sticker / round video / emoji itself
-        float bodyLeft, bodyRight, top;
-        if (replyStayHasBubble()) {
-            final Rect b = replyStayBubbleBounds;
-            final int padding = dp(2);
-            if (replyStayBubbleMediaType) {
-                bodyLeft = b.left + padding;
-                bodyRight = b.right - padding;
-            } else if (currentMessageObject.isOutOwner()) {
-                bodyLeft = b.left + padding;
-                bodyRight = b.right - dp(8);
-            } else {
-                bodyLeft = b.left + dp(8);
-                bodyRight = b.right - padding;
-            }
-            top = b.bottom - padding + dp(ReplyStayPlate.GAP_TOP_DP);
-        } else {
-            bodyLeft = photoImage.getImageX();
-            bodyRight = photoImage.getImageX2();
-            if (bodyRight - bodyLeft < dp(20)) {
-                bodyLeft = getBackgroundDrawableLeft() + dp(6);
-                bodyRight = getBackgroundDrawableRight() - dp(6);
-            }
-            top = getHeight() - getPaddingTop() - getPaddingBottom() - getAdditionalPaddingHeight() - transitionParams.deltaTop + transitionParams.deltaBottom
-                - getBottomActionPadding() - getReplyStayPadding() + dp(ReplyStayPlate.GAP_TOP_DP);
-        }
-        // as wide as the body; wider only when its texts need it, growing away from the bubble's side
-        final float maxWidth = Math.max(dp(150), getParentWidth() - dp(72));
-        final float width = Math.min(maxWidth, Math.max(bodyRight - bodyLeft, replyStayPlate.getWidth()));
-        final float left;
-        if (out) {
-            left = Math.max(dp(8), bodyRight - width);
-        } else {
-            left = Math.min(bodyLeft, getParentWidth() - dp(8) - width);
-        }
-        replyStayPlate.rect.set(left, top, left + width, top + dp(ReplyStayPlate.HEIGHT_DP));
-
-        canvas.save();
-        final float scale = replyStayPlate.getScale() * lerp(0.78f, 1f, appear);
-        canvas.scale(scale, scale, out ? replyStayPlate.rect.right : replyStayPlate.rect.left, replyStayPlate.rect.top);
-        applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, getX(), viewTop);
-        final float radius = Math.min(dp(SharedConfig.bubbleRadius), dp(ReplyStayPlate.HEIGHT_DP) / 2f);
-        final Paint backgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
-        int oldAlpha = backgroundPaint.getAlpha();
-        backgroundPaint.setAlpha((int) (oldAlpha * alpha));
-        canvas.drawRoundRect(replyStayPlate.rect, radius, radius, backgroundPaint);
-        backgroundPaint.setAlpha(oldAlpha);
-        if (hasGradientService()) {
-            final Paint darkenPaint = getThemedPaint(Theme.key_paint_chatActionBackgroundDarken);
-            oldAlpha = darkenPaint.getAlpha();
-            darkenPaint.setAlpha((int) (oldAlpha * alpha));
-            canvas.drawRoundRect(replyStayPlate.rect, radius, radius, darkenPaint);
-            darkenPaint.setAlpha(oldAlpha);
-        }
-        replyStayPlate.drawContent(canvas, getThemedColor(isCompactMode() ? Theme.key_chat_compact_actionText : Theme.key_chat_serviceText), alpha);
-        canvas.restore();
+        final boolean out = currentMessageObject.isOutOwner();
+        final float left = backgroundDrawableLeft + transitionParams.deltaLeft + dp(10 + (!out && !drawPinnedBottom ? 6 : 0)) + getExtraTextX();
+        final float right = getBackgroundDrawableRight() + transitionParams.deltaRight - dp(10 + (out && !drawPinnedBottom ? 6 : 0)) - getExtraTextX();
+        final float bottom = getBackgroundDrawableBottom() + transitionParams.deltaBottom - dp(7);
+        replyStayPlate.rect.set(left, bottom - replyStayPlate.blockHeight(), Math.max(left + dp(40), right), bottom);
+        replyStayPlate.draw(canvas, getThemedColor(out ? Theme.key_chat_outReplyMessageText : Theme.key_chat_inReplyMessageText), appear);
     }
 
     private boolean checkReplyStayPlateMotionEvent(MotionEvent event) {
@@ -18791,7 +18738,6 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             bottomActionText.draw(canvas, (getParentWidth() - bottomActionText.getWidth()) / 2.0f, y + dp(6.83f), getThemedColor(isCompactMode() ? Theme.key_chat_compact_actionText : Theme.key_chat_serviceText), alpha);
             canvas.restore();
         }
-        drawReplyStayPlate(canvas);
 
         if (topicSeparator != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_TOP) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             float alpha = transitionParams.ignoreAlpha ? timeAlpha : getAlpha();
@@ -21732,10 +21678,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     captionYBottom = y + h + dp(6);
                     captionYTop = y + (captionLayout == null ? 0 : -captionLayout.textHeight(transitionParams)) - dp(4);
                 } else if (hasOldCaptionPreview) {
-                    captionYBottom = totalHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(17) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - captionHeight;
+                    captionYBottom = totalHeight - dp(drawPinnedTop ? 9 : 10) - linkPreviewHeight - dp(17) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - replyStayInnerHeight - captionHeight;
                     captionYTop = dp(9);
                 } else {
-                    captionYBottom = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall ? reactionsLayoutInBubble.totalHeight : 0);
+                    captionYBottom = totalHeight - captionHeight - dp(drawPinnedTop ? 9 : 10) - (drawCommentButton && drawSideButton != 3 ? getCommentButtonHeight() : 0) - replyStayInnerHeight - (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall ? reactionsLayoutInBubble.totalHeight : 0);
                     captionYTop = dp(9);
                 }
                 drawMessageText(captionX, captionAbove ? captionYBottom : captionYTop, canvas, captionLayout.textLayoutBlocks, captionLayout.textXOffset, origin, alpha * (1f - transitionParams.animateChangeProgress), true, false, true);
@@ -22193,7 +22139,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     timeYOffset -= dp(4);
                 }
             } else {
-                timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0);
+                timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0) - replyStayInnerHeight;
             }
             // compact mode: the time may follow the name on its line instead
             final float timeTextY = isCompactTimeInName() ? getCompactNameTimeY() : layoutHeight - dp(pinnedBottom || pinnedTop ? 7.5f : 6.5f) - timeLayout.getHeight() + timeYOffset;
@@ -22523,7 +22469,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     timeYOffset -= dp(4);
                 }
             } else {
-                timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0);
+                timeYOffset = -(drawCommentButton ? (isCompactLayout() ? getCommentButtonHeight() : dp(43)) : 0) - replyStayInnerHeight;
             }
         }
         return getTimeY(timeYOffset);

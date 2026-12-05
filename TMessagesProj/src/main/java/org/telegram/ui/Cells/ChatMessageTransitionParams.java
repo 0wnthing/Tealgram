@@ -58,7 +58,7 @@ public class ChatMessageTransitionParams {
     public int lastDrawnMonoforumPadding;
     public int lastDrawnStarsPriceTopPadding;
     public int lastDrawnBottomActionPadding;
-    public int lastDrawnReplyStayPadding;
+    public int lastDrawnReplyStayHeight;
     public boolean lastDrawnStarsPriceText;
     public boolean lastDrawnBottomActionText;
 
@@ -181,8 +181,8 @@ public class ChatMessageTransitionParams {
     public boolean animateBottomActionText;
     public int animateBottomActionPaddingFrom;
     public boolean animateBottomActionPadding;
-    public int animateReplyStayPaddingFrom;
-    public boolean animateReplyStayPadding;
+    public int animateReplyStayHeightFrom;
+    public boolean animateReplyStayHeight;
 
     public boolean lastDrawingLinkAbove;
     public boolean animateLinkAbove;
@@ -337,7 +337,7 @@ public class ChatMessageTransitionParams {
         lastDrawnMonoforumPadding = cell.topicSeparatorTopPadding;
         lastDrawnStarsPriceTopPadding = cell.starsPriceTopPadding;
         lastDrawnBottomActionPadding = cell.bottomActionPadding;
-        lastDrawnReplyStayPadding = cell.replyStayPadding;
+        lastDrawnReplyStayHeight = cell.replyStayInnerHeight;
         lastDrawnStarsPriceText = cell.starsPriceText != null;
         lastDrawnBottomActionText = cell.bottomActionText != null;
         lastDrawingLinkPreviewHeight = cell.linkPreviewHeight;
@@ -619,10 +619,10 @@ public class ChatMessageTransitionParams {
             changed = true;
         }
 
-        animateReplyStayPadding = false;
-        if (cell.replyStayPadding != lastDrawnReplyStayPadding) {
-            animateReplyStayPaddingFrom = lastDrawnReplyStayPadding;
-            animateReplyStayPadding = true;
+        animateReplyStayHeight = false;
+        if (cell.replyStayInnerHeight != lastDrawnReplyStayHeight) {
+            animateReplyStayHeightFrom = lastDrawnReplyStayHeight;
+            animateReplyStayHeight = true;
             changed = true;
         }
 
@@ -997,7 +997,7 @@ public class ChatMessageTransitionParams {
         animateStarsPriceText = false;
         animateBottomActionText = false;
         animateBottomActionPadding = false;
-        animateReplyStayPadding = false;
+        animateReplyStayHeight = false;
         needsStopClipping = false;
         animateLinkAbove = false;
         animateMediaAbove = false;
