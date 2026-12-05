@@ -324,6 +324,9 @@ import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
 import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.MultiActionSwipe.MultiActionSwipe;
 import org.telegram.ui.MultiActionSwipe.MultiActionSwipeView;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyStayIndex;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyStayMath;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling;
 import org.telegram.ui.SwipeToUnread.SwipeToUnread;
 import org.telegram.ui.SwipeToUnread.SwipeToUnreadCandidate;
 import org.telegram.ui.SwipeToUnread.SwipeToUnreadSession;
@@ -3410,6 +3413,7 @@ public class ChatActivity extends BaseFragment implements
             swipeToUnread.destroy();
         }
         customizeScreenshotStop();
+        replyStayDetachListener();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         super.onFragmentDestroy();
@@ -13739,7 +13743,7 @@ public class ChatActivity extends BaseFragment implements
                 SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(getUserConfig().getCurrentUser(), dialog_id, messageObject, getThreadMessage(), null, null, true, 0, 0);
                 params.sendMessageChatArguments = getMessageChatSendParams();
                 SendMessagesHelper.getInstance(currentAccount).sendMessage(params);
-                if (chatMode == 0) {
+                if (chatMode == 0 && !replyStayJustKept()) {
                     moveScrollToLastMessage(false);
                 }
                 hideFieldPanel(false);
@@ -22117,7 +22121,7 @@ public class ChatActivity extends BaseFragment implements
             if (load_type == 3) {
                 if (loadingFromOldPosition) {
                     if (!chatWasReset) {
-                        unread_to_load = (Integer) args[6];
+                        unread_to_load = currentUnreadToLoad((Integer) args[6]);
                         if (unread_to_load != 0) {
                             createUnreadMessageAfterId = fnid;
                         }
@@ -22139,7 +22143,7 @@ public class ChatActivity extends BaseFragment implements
                     first_unread_id = fnid;
                 }
                 if (!chatWasReset) {
-                    unread_to_load = (Integer) args[6];
+                    unread_to_load = currentUnreadToLoad((Integer) args[6]);
                 }
             }
         } else if (!chatWasReset && startLoadFromMessageId != 0 && (load_type == 3 || load_type == 4)) {
@@ -26954,6 +26958,11 @@ public class ChatActivity extends BaseFragment implements
 
         boolean needMoveScrollToLastMessage = false;
 
+        // Reply Without Scrolling: whether a message just sent from here keeps the chat in place (decided before the list changes)
+        final int replyStay = replyStayDecide(arr);
+        final boolean replyStayKeeps = replyStay != ReplyStayMath.STOCK && !replyStayAtEnd;
+        final int replyStayUnreadBefore = newUnreadMessageCount;
+
         boolean reloadMegagroup = false;
         if (justCreatedTopic) {
             forwardEndReached[0] = true;
@@ -27007,6 +27016,11 @@ public class ChatActivity extends BaseFragment implements
                     needAnimateToMessage = obj;
                 }
                 if (obj.isOut() && obj.wasJustSent) {
+                    if (replyStayKeeps) {
+                        // Reply Without Scrolling: the end of the chat isn't loaded; it stays unloaded and the chat stays
+                        // here (your own message doesn't count as unread)
+                        return;
+                    }
                     scrollToLastMessage(true, false);
                     return;
                 }
@@ -27166,7 +27180,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 addToPolls(obj, null);
 
-                final boolean canAnimateMessage = a == 0 && obj.shouldAnimateSending() && chatMode != MODE_SCHEDULED
+                final boolean canAnimateMessage = a == 0 && obj.shouldAnimateSending() && chatMode != MODE_SCHEDULED && !replyStayKeeps
                     && (chatMode != MODE_QUICK_REPLIES || messages.size() + 1 < getMessagesController().config.quickReplyMessagesLimit.get())
                     && (chatMode != MODE_WELCOME_MESSAGES || messages.size() + 1 < getMessagesController().config.ephemeralWelcomeMessagesMax.get());
                 if (canAnimateMessage) {
@@ -27471,7 +27485,7 @@ public class ChatActivity extends BaseFragment implements
                     diff = 0;
                 }
                 if (!isAd) {
-                    if (lastVisible == 0 && diff <= AndroidUtilities.dp(5) && !hasDraftsReplaces || hasFromMe) {
+                    if (!replyStayKeeps && (lastVisible == 0 && diff <= AndroidUtilities.dp(5) && !hasDraftsReplaces || hasFromMe)) {
                         newUnreadMessageCount = 0;
                         if (!firstLoading && chatMode != MODE_SCHEDULED) {
                             if (paused) {
@@ -27482,6 +27496,10 @@ public class ChatActivity extends BaseFragment implements
                             }
                         }
                     } else {
+                        if (replyStayKeeps) {
+                            // Reply Without Scrolling: the chat stays; your own sent messages don't count as unread
+                            newUnreadMessageCount = ReplyStayMath.counterAfterStay(replyStayUnreadBefore, newUnreadMessageCount, replyStaySentCount);
+                        }
                         if (newUnreadMessageCount != 0 && sideControlsButtonsLayout != null) {
                             if (prevSetUnreadCount != newUnreadMessageCount) {
                                 prevSetUnreadCount = newUnreadMessageCount;
@@ -35556,6 +35574,254 @@ public class ChatActivity extends BaseFragment implements
 
     // endregion
 
+    // region Reply Without Scrolling (ui/ReplyWithoutScrolling): the chat stays where it is after a send, and a reply to a
+    // message far up gets a "Your reply" plate under its original
+
+    /** Whether the chat was at its end when the last send was decided (then the send scrolls as today). */
+    private boolean replyStayAtEnd = true;
+    /** How many messages just sent from here the last decided batch held (the stock code counts them as unread). */
+    private int replyStaySentCount;
+    /** When a send last kept the chat in place, for the sends that scroll down on their own right after sending. */
+    private long replyStayKeptTime;
+    private ReplyStayIndex.Listener replyStayListener;
+
+    private boolean replyStayJustKept() {
+        return replyStayKeptTime != 0 && SystemClock.elapsedRealtime() - replyStayKeptTime < 1000;
+    }
+
+    /**
+     * What a batch of new messages does to the scroll ({@link ReplyStayMath}), decided before the list changes: today's
+     * behavior unless the batch has a message just sent from this chat in the default mode and the feature is on. A
+     * decision to stay closes the keyboard and, for a far reply, registers the plate on the original.
+     */
+    private int replyStayDecide(ArrayList<MessageObject> arr) {
+        replyStayAtEnd = true;
+        if (chatMode != MODE_DEFAULT || chatListView == null || chatAdapter == null || chatLayoutManager == null || chatAdapter.isFiltered
+            || isInPreviewMode() || isInsideContainer || arr == null || !ReplyWithoutScrolling.isEnabled(currentAccount)) {
+            return ReplyStayMath.STOCK;
+        }
+        MessageObject sent = null;
+        replyStaySentCount = 0;
+        for (int i = 0; i < arr.size(); i++) {
+            final MessageObject obj = arr.get(i);
+            if (obj != null && obj.messageOwner != null && obj.isOut() && obj.wasJustSent && !obj.scheduled && !obj.messageOwner.from_scheduled && obj.getDialogId() == dialog_id) {
+                if (sent == null) {
+                    sent = obj;
+                }
+                replyStaySentCount++;
+            }
+        }
+        if (sent == null) {
+            return ReplyStayMath.STOCK;
+        }
+        replyStayAtEnd = forwardEndReached[0] && (replyStayListAtEnd() || !canShowPagedownButton);
+        final int sourceId = replyStaySourceId(sent);
+        final boolean far = sourceId != 0 && replyStayIsFar(sourceId);
+        final int decision = ReplyStayMath.decide(sourceId != 0, far, replyStayAtEnd);
+        if (decision != ReplyStayMath.STOCK) {
+            if (!replyStayAtEnd) {
+                replyStayKeptTime = SystemClock.elapsedRealtime();
+            }
+            replyStayApply(decision, sent, sourceId);
+        }
+        return decision;
+    }
+
+    /** The same "at the end" test processNewMessages makes: the newest row is on screen down to the list's bottom. */
+    private boolean replyStayListAtEnd() {
+        int lastVisible = chatLayoutManager.findFirstVisibleItemPosition();
+        if (lastVisible == RecyclerView.NO_POSITION) {
+            lastVisible = 0;
+        }
+        final View child = chatLayoutManager.findViewByPosition(lastVisible);
+        final int diff = child != null ? child.getBottom() - chatListView.getMeasuredHeight() : 0;
+        return lastVisible == 0 && diff <= AndroidUtilities.dp(5);
+    }
+
+    /**
+     * The message the send explicitly replies to in this chat, or 0: none, a reply to another chat (never far), or the
+     * thread's or topic's own top message that every message there points to.
+     */
+    private int replyStaySourceId(MessageObject sent) {
+        final TLRPC.MessageReplyHeader reply = sent.messageOwner.reply_to;
+        if (!(reply instanceof TLRPC.TL_messageReplyHeader) || reply.reply_to_msg_id == 0 || reply.reply_to_ephemeral) {
+            return 0;
+        }
+        if (reply.reply_to_peer_id != null && DialogObject.getPeerDialogId(reply.reply_to_peer_id) != dialog_id) {
+            return 0;
+        }
+        if (threadMessageId != 0 && reply.reply_to_msg_id == threadMessageId) {
+            return 0;
+        }
+        if (reply.forum_topic && reply.reply_to_top_id == 0) {
+            return 0;
+        }
+        return reply.reply_to_msg_id;
+    }
+
+    /**
+     * Far: the top of the original's bubble would not fit on the last screen of the chat, that is the distance from it to
+     * the bottom of the newest message is larger than the list's visible height without the keyboard (it closes after the
+     * send). An original that is not on screen, or a newest message that is not, counts as far.
+     */
+    private boolean replyStayIsFar(int sourceId) {
+        boolean sourceFound = false;
+        boolean newestFound = false;
+        float sourceTop = 0;
+        float newestBottom = 0;
+        for (int i = 0, n = chatListView.getChildCount(); i < n; i++) {
+            final View child = chatListView.getChildAt(i);
+            final MessageObject message;
+            boolean isSource = false;
+            if (child instanceof ChatMessageCell) {
+                final ChatMessageCell cell = (ChatMessageCell) child;
+                message = cell.getMessageObject();
+                final MessageObject.GroupedMessages group = cell.getCurrentMessagesGroup();
+                if (group != null) {
+                    for (int k = 0; k < group.messages.size(); k++) {
+                        if (group.messages.get(k).getId() == sourceId) {
+                            isSource = true;
+                            break;
+                        }
+                    }
+                }
+            } else if (child instanceof ChatActionCell) {
+                message = ((ChatActionCell) child).getMessageObject();
+            } else {
+                continue;
+            }
+            if (message == null) {
+                continue;
+            }
+            if (isSource || message.getId() == sourceId) {
+                sourceTop = sourceFound ? Math.min(sourceTop, child.getTop()) : child.getTop();
+                sourceFound = true;
+            }
+            if (chatListView.getChildAdapterPosition(child) == chatAdapter.messagesStartRow) {
+                newestBottom = newestFound ? Math.max(newestBottom, child.getBottom()) : child.getBottom();
+                newestFound = true;
+            }
+        }
+        float visibleHeight = chatListView.getMeasuredHeight() - chatListView.getPaddingBottom() - (chatListViewPaddingTop - chatListViewPaddingVisibleOffset);
+        if (contentView != null && contentView.getKeyboardHeight() > AndroidUtilities.dp(20)) {
+            visibleHeight += contentView.getKeyboardHeight();
+        } else if (chatActivityEnterView != null && chatActivityEnterView.isPopupShowing()) {
+            visibleHeight += chatActivityEnterView.getEmojiPadding();
+        }
+        return ReplyStayMath.isFar(sourceFound, sourceTop, newestFound, newestBottom, visibleHeight);
+    }
+
+    private void replyStayApply(int decision, MessageObject sent, int sourceId) {
+        final boolean keyboardWasOpen = contentView != null && contentView.getKeyboardHeight() > AndroidUtilities.dp(20)
+            || chatActivityEnterView != null && chatActivityEnterView.isPopupShowing();
+        if (!replyStayAtEnd) {
+            // the message lands off screen, so there is no flight of the bubble from the field to wait for: clear it now
+            AndroidUtilities.runOnUIThread(() -> {
+                if (chatActivityEnterView != null) {
+                    chatActivityEnterView.startMessageTransition();
+                }
+            });
+        }
+        // the keyboard closes with its usual animation, so the next message can be read
+        AndroidUtilities.runOnUIThread(() -> {
+            if (chatActivityEnterView == null || getParentActivity() == null) {
+                return;
+            }
+            if (chatActivityEnterView.isPopupShowing()) {
+                chatActivityEnterView.hidePopup(false);
+            }
+            chatActivityEnterView.closeKeyboard();
+        }, 50);
+        if (decision == ReplyStayMath.STAY_WITH_PLATE) {
+            replyStayAttachListener();
+            final long dialogId = dialog_id;
+            final int account = currentAccount;
+            // after the keyboard has gone, or almost at once without it, as in the concept
+            AndroidUtilities.runOnUIThread(() -> ReplyStayIndex.getInstance(account).register(dialogId, sourceId, sent), keyboardWasOpen ? 450 : 20);
+        }
+    }
+
+    private boolean replyStayCanShowPlates() {
+        if (chatMode != MODE_DEFAULT || isInPreviewMode() || isInsideContainer) {
+            return false;
+        }
+        replyStayAttachListener();
+        return true;
+    }
+
+    private void replyStayAttachListener() {
+        if (replyStayListener != null) {
+            return;
+        }
+        replyStayListener = (dialogId, sourceId) -> {
+            if (dialogId != dialog_id || chatAdapter == null) {
+                return;
+            }
+            final MessageObject source = messagesDict[0].get(sourceId);
+            if (source != null) {
+                updateMessageAnimated(source, false);
+            }
+        };
+        ReplyStayIndex.getInstance(currentAccount).addListener(replyStayListener);
+    }
+
+    private void replyStayDetachListener() {
+        if (replyStayListener != null) {
+            ReplyStayIndex.getInstance(currentAccount).removeListener(replyStayListener);
+            replyStayListener = null;
+        }
+    }
+
+    /** A tap on the plate goes to the first reply (back with the stock tap on its quote); on a failed one it retries. */
+    private void replyStayPlatePressed(ChatMessageCell cell) {
+        final MessageObject source = cell == null ? null : cell.getMessageObject();
+        if (source == null) {
+            return;
+        }
+        final ReplyStayIndex index = ReplyStayIndex.getInstance(currentAccount);
+        final ReplyStayIndex.Plate plate = index.get(dialog_id, source.getId());
+        if (plate == null) {
+            return;
+        }
+        if (plate.hasFailed()) {
+            final ReplyStayIndex.Reply failed = plate.shown();
+            final MessageObject inChat = messagesDict[0].get(failed.currentId());
+            final MessageObject toRetry = inChat != null ? inChat : failed.message;
+            final int sourceId = source.getId();
+            AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, payStars -> {
+                if (getSendMessagesHelper().retrySendMessage(toRetry, false, payStars)) {
+                    updateVisibleRows();
+                    index.touch(dialog_id, sourceId);
+                }
+            });
+            return;
+        }
+        final ReplyStayIndex.Reply first = plate.first();
+        if (first != null) {
+            scrollToMessageId(first.currentId(), source.getId(), true, 0, true, 0);
+        }
+    }
+
+    // endregion
+
+    /**
+     * The unread count a load of this chat reports, unless the chat has been read since: the count comes from the
+     * storage, which can still hold the count from before the messages were read here, while the dialog in memory is
+     * updated at once ({@code MessagesController.markDialogAsRead}). Without this, jumping up to a reply's quote in a
+     * chat just read showed the old count on the "scroll down" button (and an "Unread messages" bar) until the chat came
+     * back to its end.
+     */
+    private int currentUnreadToLoad(int unreadToLoad) {
+        if (unreadToLoad <= 0 || isThreadChat() || chatMode != MODE_DEFAULT) {
+            return unreadToLoad;
+        }
+        final TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+        if (dialog == null) {
+            return unreadToLoad;
+        }
+        return Math.min(unreadToLoad, Math.max(0, dialog.unread_count));
+    }
+
     private void processSelectedOption(int option) {
         if (selectedObject == null || getParentActivity() == null) {
             return;
@@ -37677,7 +37943,7 @@ public class ChatActivity extends BaseFragment implements
         params.monoForumPeer = getSendMonoForumPeerId();
         params.suggestionParams = messageSuggestionParams;
         getSendMessagesHelper().sendMessage(params);
-        if (chatMode == 0) {
+        if (chatMode == 0 && !replyStayJustKept()) {
             moveScrollToLastMessage(false);
         }
         if (locationType == LocationActivity.LOCATION_TYPE_SEND || locationType == LocationActivity.LOCATION_TYPE_SEND_WITH_LIVE) {
@@ -44268,6 +44534,16 @@ public class ChatActivity extends BaseFragment implements
                 long id = giveaway.winners.get(pressedPos);
                 presentFragment(ProfileActivity.of(id));
             }
+        }
+
+        @Override
+        public boolean canShowReplyStayPlate() {
+            return replyStayCanShowPlates();
+        }
+
+        @Override
+        public void didPressReplyStayPlate(ChatMessageCell cell) {
+            replyStayPlatePressed(cell);
         }
 
         @Override

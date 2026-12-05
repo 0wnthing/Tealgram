@@ -5248,6 +5248,12 @@
     <string name="SwipeToUnreadTopics">Tap to open the topics</string>
     <string name="SwipeToUnreadOpen">Open %1$s</string>
     <string name="SwipeToUnreadRowA11y">Unread chats. %1$s, %2$d of %3$d. Swipe up or down to change.</string>
+    <string name="ReplyStayYourReply">Your reply</string>
+    <string name="ReplyStayReplies_one">Your %1$d reply</string>
+    <string name="ReplyStayReplies_other">Your %1$d replies</string>
+    <string name="ReplyStayNotSent">Not sent</string>
+    <string name="ReplyStayTapToRetry">Tap to retry</string>
+    <string name="ReplyStayVoice">Voice message %1$s</string>
     <string name="CustomizeScreenshotTaken">Screenshot taken</string>
     <string name="CustomizeScreenshotTakenText">Hide messages or cut out text before you share it.</string>
     <string name="CustomizeScreenshotCustomize">Customize</string>

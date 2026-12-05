@@ -58,6 +58,7 @@ public class ChatMessageTransitionParams {
     public int lastDrawnMonoforumPadding;
     public int lastDrawnStarsPriceTopPadding;
     public int lastDrawnBottomActionPadding;
+    public int lastDrawnReplyStayHeight;
     public boolean lastDrawnStarsPriceText;
     public boolean lastDrawnBottomActionText;
 
@@ -180,6 +181,8 @@ public class ChatMessageTransitionParams {
     public boolean animateBottomActionText;
     public int animateBottomActionPaddingFrom;
     public boolean animateBottomActionPadding;
+    public int animateReplyStayHeightFrom;
+    public boolean animateReplyStayHeight;
 
     public boolean lastDrawingLinkAbove;
     public boolean animateLinkAbove;
@@ -334,6 +337,7 @@ public class ChatMessageTransitionParams {
         lastDrawnMonoforumPadding = cell.topicSeparatorTopPadding;
         lastDrawnStarsPriceTopPadding = cell.starsPriceTopPadding;
         lastDrawnBottomActionPadding = cell.bottomActionPadding;
+        lastDrawnReplyStayHeight = cell.replyStayInnerHeight;
         lastDrawnStarsPriceText = cell.starsPriceText != null;
         lastDrawnBottomActionText = cell.bottomActionText != null;
         lastDrawingLinkPreviewHeight = cell.linkPreviewHeight;
@@ -612,6 +616,13 @@ public class ChatMessageTransitionParams {
         if (cell.bottomActionPadding != lastDrawnBottomActionPadding) {
             animateBottomActionPaddingFrom = lastDrawnBottomActionPadding;
             animateBottomActionPadding = true;
+            changed = true;
+        }
+
+        animateReplyStayHeight = false;
+        if (cell.replyStayInnerHeight != lastDrawnReplyStayHeight) {
+            animateReplyStayHeightFrom = lastDrawnReplyStayHeight;
+            animateReplyStayHeight = true;
             changed = true;
         }
 
@@ -986,6 +997,7 @@ public class ChatMessageTransitionParams {
         animateStarsPriceText = false;
         animateBottomActionText = false;
         animateBottomActionPadding = false;
+        animateReplyStayHeight = false;
         needsStopClipping = false;
         animateLinkAbove = false;
         animateMediaAbove = false;
