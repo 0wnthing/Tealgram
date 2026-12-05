@@ -218,6 +218,9 @@ import org.telegram.ui.Components.StickerSetLinkIcon;
 import org.telegram.ui.Components.SuggestionOffer;
 import org.telegram.ui.Components.SummaryIcon;
 import org.telegram.ui.Components.Text;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyStayIndex;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyStayPlate;
+import org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling;
 import org.telegram.ui.Components.TextStyleSpan;
 import org.telegram.ui.Components.TimerParticles;
 import org.telegram.ui.Components.TopicButton;
@@ -759,6 +762,15 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         default void didPressCommentButton(ChatMessageCell cell) {
         }
 
+        /** Reply Without Scrolling: whether this list shows the "Your reply" plate under the originals of far replies. */
+        default boolean canShowReplyStayPlate() {
+            return false;
+        }
+
+        /** Reply Without Scrolling: the "Your reply" plate under the bubble was tapped. */
+        default void didPressReplyStayPlate(ChatMessageCell cell) {
+        }
+
         default void didPressHint(ChatMessageCell cell, int type) {
         }
 
@@ -1069,6 +1081,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private LinkPath bottomActionTextPath;
     private CornerPathEffect bottomActionTextPathEffect;
     public int bottomActionPadding;
+    /** Reply Without Scrolling: the "Your reply" plate under the bubble (ui/ReplyWithoutScrolling). */
+    ReplyStayPlate replyStayPlate;
+    private int replyStayVersion;
+    public int replyStayPadding;
 
     public TopicSeparator topicSeparator;
     public int topicSeparatorTopPadding;
@@ -4400,6 +4416,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return true;
         }
 
+        if (checkReplyStayPlateMotionEvent(event)) {
+            return true;
+        }
+
         if (checkRoundSeekbar(event)) {
             return true;
         }
@@ -6289,6 +6309,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 messageObject.translated != lastTranslated;
         boolean groupChanged = groupedMessages != currentMessagesGroup;
         boolean pollChanged = false;
+        // Reply Without Scrolling: the "Your reply" plate under the bubble came, changed or went
+        final ReplyStayIndex.Plate replyStay = replyStayPlateFor(messageObject, groupedMessages);
+        final int replyStayNewVersion = replyStay == null ? 0 : replyStay.version;
+        if (replyStayNewVersion != replyStayVersion) {
+            dataChanged = true;
+        }
 
         if (!messageIdChanged && currentMessageObject != null) {
             int oldStableId = messageObject.stableId;
@@ -10522,6 +10548,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             scheduleUpdateRelativeDates();
         }
+        updateReplyStayPlate(replyStay, replyStayNewVersion);
         if (messageIdChanged) {
             if (location != null) {
                 location.currentUrl = null;
@@ -12271,7 +12298,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         updateSelectionTextPosition();
 
-        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding;
+        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding + replyStayPadding;
         int resultHeight = normHeight;
         ChatActivityDraftMessageMeasureController botDraftHeightController = getDraftMessageMeasureController();
         if (botDraftHeightController != null) {
@@ -18479,6 +18506,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (bottomActionText != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_BOTTOM) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             return true;
         }
+        if (hasReplyStayPlateToDraw()) {
+            return true;
+        }
         if (topicSeparator != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_TOP) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             return true;
         }
@@ -18537,6 +18567,109 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         return bottomActionPadding;
     }
+
+    // region Reply Without Scrolling (ui/ReplyWithoutScrolling): the "Your reply" plate under the original of a far reply
+
+    public int getReplyStayPadding() {
+        if (transitionParams.animateReplyStayPadding) {
+            return lerp(transitionParams.animateReplyStayPaddingFrom, replyStayPadding, transitionParams.animateChangeProgress);
+        }
+        return replyStayPadding;
+    }
+
+    private ReplyStayIndex.Plate replyStayPlateFor(MessageObject messageObject, MessageObject.GroupedMessages groupedMessages) {
+        // albums keep today's layout: a plate would have to stretch every cell of the group's bottom row
+        if (groupedMessages != null || messageObject == null || messageObject.getId() <= 0 || messageObject.preview || messageObject.scheduled) {
+            return null;
+        }
+        final ReplyStayIndex index = ReplyStayIndex.getInstance(currentAccount);
+        if (index.isEmpty() || delegate == null || !delegate.canShowReplyStayPlate() || !ReplyWithoutScrolling.isEnabled(currentAccount)) {
+            return null;
+        }
+        return index.get(messageObject.getDialogId(), messageObject.getId());
+    }
+
+    private void updateReplyStayPlate(ReplyStayIndex.Plate plate, int version) {
+        replyStayVersion = version;
+        final int oldPadding = replyStayPadding;
+        if (plate == null) {
+            replyStayPadding = 0;
+            if (replyStayPlate != null) {
+                replyStayPlate.visible = false;
+            }
+        } else {
+            if (replyStayPlate == null) {
+                replyStayPlate = new ReplyStayPlate(this);
+            }
+            final int maxWidth = Math.max(dp(160), Math.min(getParentWidth() - dp(64), Math.max(backgroundWidth, dp(220))));
+            replyStayPlate.set(plate, maxWidth);
+            replyStayPadding = ReplyStayPlate.padding();
+        }
+        if (oldPadding != replyStayPadding && !inLayout) {
+            requestLayout();
+        }
+    }
+
+    private boolean hasReplyStayPlateToDraw() {
+        return replyStayPlate != null && currentMessageObject != null && (replyStayPlate.visible || transitionParams.animateReplyStayPadding);
+    }
+
+    private void drawReplyStayPlate(Canvas canvas) {
+        if (!hasReplyStayPlateToDraw()) {
+            return;
+        }
+        float appear = 1f;
+        if (transitionParams.animateReplyStayPadding) {
+            appear = replyStayPlate.visible ? transitionParams.animateChangeProgress : 1f - transitionParams.animateChangeProgress;
+        }
+        final float alpha = (transitionParams.ignoreAlpha ? timeAlpha : getAlpha()) * appear;
+        if (alpha <= 0f) {
+            return;
+        }
+        final float areaTop = getHeight() - getPaddingTop() - getPaddingBottom() - getAdditionalPaddingHeight() - transitionParams.deltaTop + transitionParams.deltaBottom - getBottomActionPadding() - getReplyStayPadding();
+        final float top = areaTop + dp(ReplyStayPlate.GAP_TOP_DP);
+        final float width = replyStayPlate.getWidth();
+        final float left;
+        if (currentMessageObject.isOutOwner() && !isCompactLayout()) {
+            left = getBackgroundDrawableRight() - width - dp(mediaBackground ? 0 : 6);
+        } else {
+            left = getBackgroundDrawableLeft() + dp(mediaBackground ? 0 : 6);
+        }
+        replyStayPlate.rect.set(left, top, left + width, top + dp(ReplyStayPlate.HEIGHT_DP));
+
+        canvas.save();
+        final float scale = replyStayPlate.getScale() * lerp(0.78f, 1f, appear);
+        canvas.scale(scale, scale, replyStayPlate.rect.centerX(), replyStayPlate.rect.centerY());
+        applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, getX(), viewTop);
+        final float radius = dp(11);
+        final Paint backgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
+        int oldAlpha = backgroundPaint.getAlpha();
+        backgroundPaint.setAlpha((int) (oldAlpha * alpha));
+        canvas.drawRoundRect(replyStayPlate.rect, radius, radius, backgroundPaint);
+        backgroundPaint.setAlpha(oldAlpha);
+        if (hasGradientService()) {
+            final Paint darkenPaint = getThemedPaint(Theme.key_paint_chatActionBackgroundDarken);
+            oldAlpha = darkenPaint.getAlpha();
+            darkenPaint.setAlpha((int) (oldAlpha * alpha));
+            canvas.drawRoundRect(replyStayPlate.rect, radius, radius, darkenPaint);
+            darkenPaint.setAlpha(oldAlpha);
+        }
+        replyStayPlate.drawContent(canvas, getThemedColor(isCompactMode() ? Theme.key_chat_compact_actionText : Theme.key_chat_serviceText), alpha);
+        canvas.restore();
+    }
+
+    private boolean checkReplyStayPlateMotionEvent(MotionEvent event) {
+        if (replyStayPlate == null || currentMessageObject == null) {
+            return false;
+        }
+        return replyStayPlate.onTouch(event.getActionMasked(), getEventX(event), getEventY(event), () -> {
+            if (delegate != null) {
+                delegate.didPressReplyStayPlate(this);
+            }
+        });
+    }
+
+    // endregion
 
     public void drawOutboundsContent(Canvas canvas) {
         if (channelRecommendationsCell != null && currentMessageObject != null && currentMessageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
@@ -18615,6 +18748,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             bottomActionText.draw(canvas, (getParentWidth() - bottomActionText.getWidth()) / 2.0f, y + dp(6.83f), getThemedColor(isCompactMode() ? Theme.key_chat_compact_actionText : Theme.key_chat_serviceText), alpha);
             canvas.restore();
         }
+        drawReplyStayPlate(canvas);
 
         if (topicSeparator != null && (currentPosition == null || (currentPosition.flags & MessageObject.POSITION_FLAG_TOP) != 0 && (currentPosition.flags & MessageObject.POSITION_FLAG_LEFT) != 0)) {
             float alpha = transitionParams.ignoreAlpha ? timeAlpha : getAlpha();

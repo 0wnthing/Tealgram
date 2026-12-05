@@ -148,6 +148,9 @@ public class AppGlobalConfig {
     // Customize Screenshot (ui/CustomizeScreenshot): true and a screenshot of a chat no longer offers "Customize", read
     // at each screenshot.
     public final ConfigBoolean customizeScreenshotKillswitch = ConfigBoolean.builder().name("android_killswitch_disable_customize_screenshot").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
+    // Reply Without Scrolling (ui/ReplyWithoutScrolling): true and every send scrolls the chat to its end again and no
+    // "Your reply" plates are drawn, read at each send and each bind of a message.
+    public final ConfigBoolean replyWithoutScrollingKillswitch = ConfigBoolean.builder().name("android_killswitch_disable_reply_without_scrolling").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
 
     public final ConfigBoolean disableBlurInLightTheme = ConfigBoolean.builder().name("android_disable_blur_in_light_theme").build(registry);
     public final ConfigBoolean disableBlurInDarkTheme = ConfigBoolean.builder().name("android_disable_blur_in_dark_theme").build(registry);
