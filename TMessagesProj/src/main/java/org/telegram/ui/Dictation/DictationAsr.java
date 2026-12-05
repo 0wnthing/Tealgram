@@ -362,7 +362,7 @@ public final class DictationAsr {
     /** Betas, for debugging (the speech settings' "Show Detected Languages", off by default): a dictation shows
      *  tinylid's last verdict — its top languages, how sure, and how much speech it heard — above its buttons. */
     public static boolean isShowDetected() {
-        return (org.telegram.messenger.BuildVars.DEBUG_VERSION || org.telegram.messenger.BuildVars.isBetaApp()) && prefs().getBoolean("asr_show_detected", false);
+        return org.telegram.messenger.BuildVars.DEBUG_VERSION && prefs().getBoolean("asr_show_detected", false);
     }
 
     public static void setShowDetected(boolean on) {
