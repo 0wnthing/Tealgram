@@ -3997,7 +3997,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         if (prev && next && !forceRound) {
             prev = top(child) >= rect.top;
             next = bottom(child) <= rect.bottom;
-            if (prev && next) return Theme.createRoundRectDrawable(0, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            if (prev && next) return Theme.createRoundRectDrawable(0, getSectionColorForDecoration());
         }
         final Path clipPath = new Path();
         if (!prev && !next || forceRound) {
@@ -4018,7 +4018,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                 canvas.save();
                 canvas.translate(-child.getX(), -child.getY());
                 canvas.clipPath(clipPath);
-                paint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), paint.getAlpha()));
+                // the section's fill: a backdrop's tint of it too (e.g. a colored profile's card)
+                paint.setColor(ColorUtils.setAlphaComponent(getSectionColorForDecoration(), paint.getAlpha()));
                 canvas.drawRect(rect, paint);
                 canvas.restore();
             }

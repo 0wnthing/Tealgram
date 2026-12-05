@@ -1311,7 +1311,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
      * Profile v2: a colored profile's backdrop around the cards of the lists (the rows' and the media pages') and under the
      * media pages, drawn in their coordinates from the header's view (the gradient and the club's light are the screen's).
      */
-    private final RecyclerListView.SectionsBackdrop pageBackdrop = new PageBackdrop(false);
     /** The rows' backdrop: their cards take the page's color too (iOS's {@code ProfileCardStyle}), see {@link TopView#getPageCardColor}. */
     private final RecyclerListView.SectionsBackdrop pageCardsBackdrop = new PageBackdrop(true);
 
@@ -1384,6 +1383,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return;
         }
         ThemeBind.updateTree(listView, true);
+        if (sharedMediaLayout != null) {
+            // the media's pages and their pools (it is a child of the list only while it is shown in it)
+            ThemeBind.updateTree(sharedMediaLayout, true);
+            sharedMediaLayout.invalidatePagesBackdrop();
+        }
         for (int i = 0; i < listView.getChildCount(); i++) {
             final View child = listView.getChildAt(i);
             if (child instanceof HeaderCell) {
@@ -1517,6 +1521,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 roles.put(k, CELL_ROLE_LABEL);
             }
             roles.put(Theme.key_divider, CELL_ROLE_SEPARATOR);
+            // the latest post of the linked channel (its row is a chat's)
+            for (int k : new int[]{
+                    Theme.key_chats_name, Theme.key_chats_secretName, Theme.key_chats_nameArchived, Theme.key_chats_nameMessage,
+                    Theme.key_chats_nameMessage_threeLines, Theme.key_chats_nameMessageArchived, Theme.key_chats_nameMessageArchived_threeLines,
+                    Theme.key_chats_draft
+            }) {
+                roles.put(k, CELL_ROLE_VALUE);
+            }
+            for (int k : new int[]{
+                    Theme.key_chats_message, Theme.key_chats_message_threeLines, Theme.key_chats_messageArchived,
+                    Theme.key_chats_actionMessage, Theme.key_chats_attachMessage, Theme.key_chats_date
+            }) {
+                roles.put(k, CELL_ROLE_LABEL);
+            }
             pageCellsColorRoles = roles;
         }
         final int role = pageCellsColorRoles.get(key);
@@ -1534,6 +1552,27 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             default:
                 return ColorUtils.blendARGB(color, style.separator, progress);
         }
+    }
+
+    /**
+     * The options of a row (copy, call, open…): on a colored v2 page, in the cards' colors (the card's fill, its texts, a
+     * light selector) instead of the theme's popup, as the row they come out of.
+     */
+    private ItemOptions makeRowOptions(View row) {
+        final ItemOptions o = ItemOptions.makeOptions(this, row);
+        if (isProfileV2 && topView != null && topView.isPageColored() && cellsColorProgress > 0f) {
+            final ProfileCardStyle style = topView.getCardStyle();
+            final float p = cellsColorProgress;
+            final int theme = getThemedColor(Theme.key_actionBarDefaultSubmenuBackground);
+            o.setBackgroundColor(ColorUtils.blendARGB(theme, style.card, p));
+            o.setColors(
+                ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefaultSubmenuItem), style.value, p),
+                ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), style.value, p)
+            );
+            o.setSelectorColor(style.darkText ? 0x14000000 : 0x1FFFFFFF);
+            o.setGapBackgroundColor(ColorUtils.blendARGB(style.card, style.darkText ? Color.BLACK : Color.WHITE, 0.08f));
+        }
+        return o;
     }
 
     /** Profile v2: the texts on a colored page's backdrop (under and between the cards) are white, as on the header. */
@@ -4206,7 +4245,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             initialTab = SharedMediaLayout.TAB_GROUPUSERS;
         }
         createHeaderBar(context);
-        sharedMediaLayout = new SharedMediaLayout(context, did, sharedMediaPreloader, userInfo != null ? userInfo.common_chats_count : 0, sortedUsers, chatInfo, userInfo, initialTab, initialStoryAlbum, this, this, SharedMediaLayout.VIEW_TYPE_PROFILE_ACTIVITY, resourcesProvider, getBaseSimpleGlass().factory) {
+        // Profile v2: the media's rows are on the cards too, in their colors (see getCellsResourcesProvider)
+        sharedMediaLayout = new SharedMediaLayout(context, did, sharedMediaPreloader, userInfo != null ? userInfo.common_chats_count : 0, sortedUsers, chatInfo, userInfo, initialTab, initialStoryAlbum, this, this, SharedMediaLayout.VIEW_TYPE_PROFILE_ACTIVITY, getCellsResourcesProvider(), getBaseSimpleGlass().factory) {
             @Override
             protected int processColor(int color) {
                 return dontApplyPeerColor(color, false);
@@ -4726,7 +4766,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (isProfileV2) {
             // Profile v2: a colored profile's backdrop around the cards of the rows and the media, see TopView.drawPageBackdrop
             listView.setSectionsBackdrop(pageCardsBackdrop);
-            sharedMediaLayout.setPagesBackdrop(pageBackdrop);
+            sharedMediaLayout.setPagesBackdrop(pageCardsBackdrop);
             listView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
                 @Override
                 public void onChildViewAttachedToWindow(@NonNull View view) {
@@ -8005,7 +8045,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 bg = ((RecyclerListView) view.getParent()).getClipBackground(view);
             }
 
-            ItemOptions.makeOptions(this, view)
+            makeRowOptions(view)
                     .setScrimViewBackground(bg)
                     .setLongPressSelectionEnabled(false)
                     .addIf(!self, R.drawable.msg_discussion, getString(R.string.SendMessage), () -> {
@@ -8274,7 +8314,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return true;
             }
 
-            final ItemOptions o = ItemOptions.makeOptions(this, view);
+            final ItemOptions o = makeRowOptions(view);
             o.setScrimViewBackground(listView.getClipBackground(view));
             o.setLongPressSelectionEnabled(false);
             if (position == phoneRow) {
@@ -8370,7 +8410,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
 
-                ItemOptions.makeOptions(this, view)
+                makeRowOptions(view)
                     .setScrimViewBackground(listView.getClipBackground(view))
                     .setLongPressSelectionEnabled(false)
                     .add(R.drawable.msg_copy, getString(R.string.Copy), () -> {
@@ -17319,7 +17359,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private boolean editNotes(View view, int position) {
-        final ItemOptions o = ItemOptions.makeOptions(this, view);
+        final ItemOptions o = makeRowOptions(view);
         o.setScrimViewBackground(listView.getClipBackground(view));
         o.setLongPressSelectionEnabled(false);
         o.addIf(userInfo != null, R.drawable.msg_copy, getString(R.string.Copy), () -> {
@@ -17404,7 +17444,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             copiedText = getString(R.string.BirthdayCopied);
         }
 
-        final ItemOptions itemOptions = ItemOptions.makeOptions(this, cell);
+        final ItemOptions itemOptions = makeRowOptions(cell);
         itemOptions.setScrimViewBackground(listView.getClipBackground(cell));
         itemOptions.setLongPressSelectionEnabled(false);
         itemOptions.setGravity(Gravity.LEFT);

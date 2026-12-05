@@ -162,8 +162,10 @@ Two deliberate departures from iOS, asked for on Android.
     sections take the card's fill from `SectionsBackdrop.sectionColor`; the cells take their colours from a provider of
     their own (`getCellsResourcesProvider`) that maps the theme's keys to the card's, and are recoloured in 20 steps as
     the colour comes or goes (`updateCellsColorProgress`), not on every frame. The bio's text, drawn with the theme's
-    shared paint, takes its provider's colour for its draw (`AboutLinkCell.drawText`). The media pages keep the theme's
-    cards, as their cells are the shared media's.
+    shared paint, takes its provider's colour for its draw (`AboutLinkCell.drawText`). The media pages' cards (groups,
+    voice, links, files…) take the card's colour too, their rows the same provider. The linked channel's latest post
+    takes the card's texts (the chat row's keys are mapped too). A row's options (copy, call…) and its pressed card under
+    them are in the card's colours (`makeRowOptions`, `RecyclerListView.getClipBackground`).
     
   - The page is drawn by `TopView.drawPageBackdrop`: by the rows' list under its cards, by the media pages as their
     background, by the sections' decoration as the corners of the cards (`RecyclerListView.SectionsBackdrop`, which

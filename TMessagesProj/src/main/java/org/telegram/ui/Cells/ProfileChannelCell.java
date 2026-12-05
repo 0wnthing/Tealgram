@@ -57,7 +57,7 @@ public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
         this(fragment, fragment.getResourceProvider());
     }
 
-    /** {@code resourcesProvider}: the colors of the cell's own texts (its header); the channel's row is the fragment's. */
+    /** {@code resourcesProvider}: the colors of the cell's texts, its header's and its post's (e.g. a colored profile's card). */
     public ProfileChannelCell(BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         super(fragment.getContext());
         final Context context = fragment.getContext();
@@ -82,7 +82,7 @@ public class ProfileChannelCell extends FrameLayout implements Theme.Colorable {
         subscribersView.setGravity(Gravity.LEFT);
         headerLayout.addView(subscribersView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 17, Gravity.LEFT | Gravity.TOP, 4, 1, 4, 0));
 
-        dialogCell = new DialogCell(null, context, false, true, UserConfig.selectedAccount, fragment.getResourceProvider());
+        dialogCell = new DialogCell(null, context, false, true, UserConfig.selectedAccount, resourcesProvider);
         dialogCell.setBackgroundColor(0);
         dialogCell.setDialogCellDelegate(new DialogCell.DialogCellDelegate() {
             @Override
