@@ -5290,11 +5290,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 "Reload app config",
                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
                             "Make Memory Dump",
-                            ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2",
-                            org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe",
-                            org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats",
-                            org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled() ? "Enable Customize Screenshot" : "Disable Customize Screenshot",
-                            org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling.isLocallyDisabled() ? "Enable Reply Without Scrolling" : "Disable Reply Without Scrolling"
+                            BuildVars.DEBUG_VERSION ? ProfileV2.isLocallyDisabled() ? "Enable Profile v2" : "Disable Profile v2" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.MultiActionSwipe.MultiActionSwipe.isLocallyDisabled() ? "Enable Multi-Action Swipe" : "Disable Multi-Action Swipe" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.SwipeToUnread.SwipeToUnread.isLocallyDisabled() ? "Enable Swipe to Unread Chats" : "Disable Swipe to Unread Chats" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.CustomizeScreenshot.CustomizeScreenshot.isLocallyDisabled() ? "Enable Customize Screenshot" : "Disable Customize Screenshot" : null,
+                            BuildVars.DEBUG_VERSION ? org.telegram.ui.ReplyWithoutScrolling.ReplyWithoutScrolling.isLocallyDisabled() ? "Enable Reply Without Scrolling" : "Disable Reply Without Scrolling" : null
                         };
 
                         builder.setItems(items, (dialog, which) -> {
