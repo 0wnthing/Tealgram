@@ -322,6 +322,8 @@ import org.telegram.ui.Components.voip.CellFlickerDrawable;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
 import org.telegram.ui.Gifts.GiftSheet;
+import org.telegram.ui.MultiActionSwipe.MultiActionSwipe;
+import org.telegram.ui.MultiActionSwipe.MultiActionSwipeView;
 import org.telegram.ui.Stars.StarReactionsOverlay;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -4891,6 +4893,9 @@ public class ChatActivity extends BaseFragment implements
                 if (slidingView == null || Thread.currentThread() != Looper.getMainLooper().getThread()) {
                     return;
                 }
+                if (multiActionSwipe != null && multiActionSwipe.hidesReplyButton(slidingView)) {
+                    return; // Multi-Action Swipe: the capsule stands in for the reply circle
+                }
                 Paint chatActionBackgroundPaint = getThemedPaint(Theme.key_paint_chatActionBackground);
                 Paint chatActionBackgroundDarkenPaint = Theme.chat_actionBackgroundGradientDarkenPaint;
                 if (outlineActionBackgroundPaint.getColor() != chatActionBackgroundPaint.getColor()) {
@@ -5187,6 +5192,7 @@ public class ChatActivity extends BaseFragment implements
                         maybeStartTrackingSlidingView = false;
                         startedTrackingSlidingView = true;
                         startedTrackingX = (int) e.getX();
+                        multiActionSwipeStart();
                         if (getParent() != null) {
                             getParent().requestDisallowInterceptTouchEvent(true);
                         }
@@ -5202,6 +5208,9 @@ public class ChatActivity extends BaseFragment implements
                             wasTrackingVibrate = false;
                         }
                         slidingViewSetOffset(dx);
+                        if (multiActionSwipe != null) {
+                            multiActionSwipe.update(dx, e.getY());
+                        }
                         MessageObject messageObject = getSlidingMessageObject();
                         if (messageObject != null && (messageObject.isRoundVideo() || messageObject.isVideo())) {
                             updateTextureViewPosition(false, false);
@@ -5212,7 +5221,9 @@ public class ChatActivity extends BaseFragment implements
                         invalidate();
                     }
                 } else if (slidingView != null && (e == null || e.getPointerId(0) == startedTrackingPointerId && (e.getAction() == MotionEvent.ACTION_CANCEL || e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_POINTER_UP))) {
-                    if (e != null && e.getAction() != MotionEvent.ACTION_CANCEL && Math.abs(getSlidingNonAnimationTranslationX(false)) >= AndroidUtilities.dp(50)) {
+                    // Multi-Action Swipe: Reply, another slot (done here), a cancel, or the stock decision
+                    final int multiActionRelease = multiActionSwipeRelease(e != null && e.getAction() != MotionEvent.ACTION_CANCEL);
+                    if (multiActionRelease == MultiActionSwipeView.RELEASE_REPLY || multiActionRelease == MultiActionSwipeView.RELEASE_STOCK && e != null && e.getAction() != MotionEvent.ACTION_CANCEL && Math.abs(getSlidingNonAnimationTranslationX(false)) >= AndroidUtilities.dp(50)) {
                         MessageObject message = getSlidingMessageObject();
                         final boolean allowReplyOnOpenTopic = canSendMessageToTopic(message);
                         if (
@@ -8881,6 +8892,7 @@ public class ChatActivity extends BaseFragment implements
                         slidingViewSetOffset(0);
                         slidingView = null;
                     }
+                    multiActionSwipeCancel();
                     maybeStartTrackingSlidingView = false;
                     startedTrackingSlidingView = false;
                     if (textSelectionHint != null) {
@@ -31537,6 +31549,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onPause() {
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
+        multiActionSwipeCancel();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
         scrolling = false;
@@ -34952,6 +34965,193 @@ public class ChatActivity extends BaseFragment implements
         }
         MediaController.saveFile(path, getParentActivity(), messageObject.isVideo() ? 1 : 0, null, null);
     }
+
+    // region Multi-Action Swipe (ui/MultiActionSwipe): after Reply, slide up for Forward or down for Copy / Save / ...
+
+    /** The current swipe's capsule (kept after the release while it collapses), or null for the stock swipe. */
+    private MultiActionSwipeView multiActionSwipe;
+    private MultiActionSwipeView.Delegate multiActionSwipeDelegate;
+
+    /** The bottom slot's options, best first: media keeps its own action ahead of copying its caption. */
+    private static final int[] MULTI_ACTION_SWIPE_MEDIA_OPTIONS = {
+        OPTION_ADD_STICKER_TO_FAVORITES,
+        OPTION_DELETE_STICKER_FROM_FAVORITES,
+        OPTION_SAVE_TO_GALLERY,
+        OPTION_SAVE_TO_GALLERY2,
+        OPTION_ADD_TO_GIFS,
+        OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC,
+        OPTION_COPY
+    };
+    private static final int[] MULTI_ACTION_SWIPE_TEXT_OPTIONS = {
+        OPTION_COPY
+    };
+
+    /** A bubble swipe started tracking: it gets a capsule if the feature is on. */
+    private void multiActionSwipeStart() {
+        multiActionSwipeCancel();
+        multiActionSwipe = null;
+        if (!(slidingView instanceof ChatMessageCell) || contentView == null || chatListView == null || getParentActivity() == null) {
+            return;
+        }
+        if (!MultiActionSwipe.isEnabled(currentAccount)) {
+            return;
+        }
+        if (multiActionSwipeDelegate == null) {
+            multiActionSwipeDelegate = new MultiActionSwipeView.Delegate() {
+                @Override
+                public MultiActionSwipeView.Slot[] getSlots(ChatMessageCell cell) {
+                    return multiActionSwipeSlots(cell);
+                }
+
+                @Override
+                public void onPerform(MessageObject message, MultiActionSwipeView.Slot slot) {
+                    multiActionSwipePerform(message, slot.option);
+                }
+
+                @Override
+                public void onRejected(MessageObject message, MultiActionSwipeView.Slot slot) {
+                    multiActionSwipeRejected(message);
+                }
+
+                @Override
+                public void getVisibleListBounds(float[] out) {
+                    out[0] = chatListViewPaddingTop;
+                    out[1] = chatListView.getMeasuredHeight() - blurredViewBottomOffset;
+                }
+
+                @Override
+                public Paint getServicePaint() {
+                    return getThemedPaint(Theme.key_paint_chatActionBackground);
+                }
+
+                @Override
+                public boolean hasGradientService() {
+                    return themeDelegate != null && themeDelegate.hasGradientService();
+                }
+            };
+        }
+        multiActionSwipe = new MultiActionSwipeView(contentView, chatListView, (ChatMessageCell) slidingView, themeDelegate, multiActionSwipeDelegate);
+    }
+
+    private int multiActionSwipeRelease(boolean performed) {
+        return multiActionSwipe == null ? MultiActionSwipeView.RELEASE_STOCK : multiActionSwipe.release(performed);
+    }
+
+    private void multiActionSwipeCancel() {
+        if (multiActionSwipe != null) {
+            multiActionSwipe.cancel();
+        }
+    }
+
+    /**
+     * Forward, Reply and the bottom action for {@code cell}'s message, from its long-press menu: a slot the menu doesn't
+     * offer (protected content, secret chats, hidden sensitive media, ...) is dimmed.
+     */
+    private MultiActionSwipeView.Slot[] multiActionSwipeSlots(ChatMessageCell cell) {
+        final MessageObject message = cell.getMessageObject();
+        final Context context = getParentActivity();
+        if (message == null || message.messageOwner == null || context == null || chatActivityEnterView == null) {
+            return null;
+        }
+        final ArrayList<Integer> icons = new ArrayList<>();
+        final ArrayList<CharSequence> items = new ArrayList<>();
+        final ArrayList<Integer> options = new ArrayList<>();
+        final MessageObject wasSelectedObject = selectedObject;
+        final MessageObject.GroupedMessages wasSelectedObjectGroup = selectedObjectGroup;
+        final MessageObject wasSelectedObjectToEditCaption = selectedObjectToEditCaption;
+        try {
+            final int type = getMessageType(message);
+            // as createMenu fills the menu
+            if (type >= 0 || type == -1 && (message.isSending() || message.isEditing()) && currentEncryptedChat == null) {
+                selectedObject = message;
+                selectedObjectGroup = getValidGroupedMessage(message);
+                fillMessageMenu(cell.getPrimaryMessageObject(), icons, items, options);
+            }
+        } finally {
+            selectedObject = wasSelectedObject;
+            selectedObjectGroup = wasSelectedObjectGroup;
+            selectedObjectToEditCaption = wasSelectedObjectToEditCaption;
+        }
+        if (message.isHiddenSensitive() && !message.isMediaSpoilersRevealed) {
+            // as createMenu: hidden sensitive media can't be saved or forwarded
+            for (int i = options.size() - 1; i >= 0; i--) {
+                final int option = options.get(i);
+                if (option == OPTION_SAVE_TO_GALLERY || option == OPTION_SAVE_TO_GALLERY2 || option == OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC || option == OPTION_SHARE || option == OPTION_FORWARD) {
+                    options.remove(i);
+                    items.remove(i);
+                    icons.remove(i);
+                }
+            }
+        }
+
+        final MultiActionSwipeView.Slot forward = new MultiActionSwipeView.Slot(context, OPTION_FORWARD, getString(R.string.Forward), R.drawable.msg_forward, false, options.contains(OPTION_FORWARD));
+        final MultiActionSwipeView.Slot reply = new MultiActionSwipeView.Slot(context, OPTION_REPLY, getString(R.string.Reply), R.drawable.menu_reply, true, true);
+
+        final TLRPC.MessageMedia media = MessageObject.getMedia(message);
+        final boolean isText = media == null || media instanceof TLRPC.TL_messageMediaEmpty || media instanceof TLRPC.TL_messageMediaWebPage;
+        MultiActionSwipeView.Slot bottom = null;
+        for (int option : isText ? MULTI_ACTION_SWIPE_TEXT_OPTIONS : MULTI_ACTION_SWIPE_MEDIA_OPTIONS) {
+            final int index = options.indexOf(option);
+            if (index >= 0) {
+                bottom = new MultiActionSwipeView.Slot(context, option, items.get(index), icons.get(index), false, true);
+                break;
+            }
+        }
+        if (bottom == null) {
+            // what this kind of message would offer, dimmed
+            if (message.isAnyKindOfSticker()) {
+                bottom = new MultiActionSwipeView.Slot(context, OPTION_ADD_STICKER_TO_FAVORITES, getString(R.string.AddToFavorites), R.drawable.msg_fave, false, false);
+            } else if (!isText && (message.isPhoto() || message.isVideo() || message.isGif() || message.getGroupId() != 0) && !message.isRoundVideo()) {
+                bottom = new MultiActionSwipeView.Slot(context, OPTION_SAVE_TO_GALLERY, getString(R.string.SaveToGallery), R.drawable.msg_gallery, false, false);
+            } else if (!isText && (message.isDocument() || message.isMusic())) {
+                bottom = new MultiActionSwipeView.Slot(context, OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC, getString(message.isMusic() ? R.string.SaveToMusic : R.string.SaveToDownloads), R.drawable.msg_download, false, false);
+            } else {
+                bottom = new MultiActionSwipeView.Slot(context, OPTION_COPY, getString(R.string.Copy), R.drawable.msg_copy, false, false);
+            }
+        }
+        return new MultiActionSwipeView.Slot[]{forward, reply, bottom};
+    }
+
+    /** Runs the slot's menu option on {@code message} (and its album, as the menu does). */
+    private void multiActionSwipePerform(MessageObject message, int option) {
+        if (message == null || getParentActivity() == null) {
+            return;
+        }
+        selectedObject = message;
+        selectedObjectGroup = getValidGroupedMessage(message);
+        selectedObjectToEditCaption = null;
+        processSelectedOption(option);
+    }
+
+    /** A dimmed slot: when copying and forwarding are restricted, says so, as the menu does. */
+    private void multiActionSwipeRejected(MessageObject message) {
+        if (message == null || message.messageOwner == null) {
+            return;
+        }
+        final boolean peerNoForwards = isPeerNoForwards();
+        if (!peerNoForwards && !message.messageOwner.noforwards) {
+            return; // dimmed for another reason (a secret chat's forward, a voice message's copy): the haptic says it
+        }
+        final CharSequence str;
+        if (peerNoForwards) {
+            if (getDialogId() > 0) {
+                if (userInfo != null && currentUser != null && userInfo.noforwards_peer_enabled) {
+                    str = LocaleController.formatString(R.string.ForwardsRestrictedInfoUserBecauseUser, DialogObject.getShortName(currentUser));
+                } else if (userInfo != null && currentUser != null && userInfo.noforwards_my_enabled) {
+                    str = getString(R.string.ForwardsRestrictedInfoUserBecauseYou);
+                } else {
+                    str = getString(R.string.ForwardsRestrictedInfoUser);
+                }
+            } else {
+                str = getString(ChatObject.isChannel(currentChat) && !currentChat.megagroup ? R.string.ForwardsRestrictedInfoChannel : R.string.ForwardsRestrictedInfoGroup);
+            }
+        } else {
+            str = getString(R.string.ForwardsRestrictedInfoBot);
+        }
+        BulletinFactory.of(this).createSimpleBulletin(R.raw.passcode_lock_close, AndroidUtilities.replaceTags(str.toString())).show();
+    }
+
+    // endregion
 
     private void processSelectedOption(int option) {
         if (selectedObject == null || getParentActivity() == null) {
