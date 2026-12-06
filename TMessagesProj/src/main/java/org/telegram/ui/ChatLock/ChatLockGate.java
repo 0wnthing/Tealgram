@@ -170,6 +170,19 @@ public final class ChatLockGate {
         return 0;
     }
 
+    /** A screen of a locked chat, unlocked or not (including the comments of a locked channel's post). */
+    private static boolean isLockedScreen(BaseFragment f) {
+        long dialogId = dialogOf(f);
+        if (dialogId != 0 && ChatLock.isLocked(f.getCurrentAccount(), dialogId)) {
+            return true;
+        }
+        if (f instanceof ChatActivity) {
+            long channel = commentsChannelOf((ChatActivity) f);
+            return channel != 0 && ChatLock.isLocked(f.getCurrentAccount(), channel);
+        }
+        return false;
+    }
+
     private static boolean needsUnlock(BaseFragment fragment) {
         return lockedDialogFor(fragment) != 0;
     }
@@ -448,14 +461,25 @@ public final class ChatLockGate {
             return;
         }
         boolean hide = false;
-        INavigationLayout layout = fragment.getParentLayout();
-        List<BaseFragment> stack = layout != null ? layout.getFragmentStack() : null;
-        if (stack != null && ChatLock.state().hasAnyLocked()) {
-            for (BaseFragment f : stack) {
-                long dialogId = dialogOf(f);
-                if (dialogId != 0 && ChatLock.isLocked(f.getCurrentAccount(), dialogId)) {
-                    hide = true;
-                    break;
+        if (ChatLock.state().hasAnyLocked()) {
+            ArrayList<INavigationLayout> layouts = new ArrayList<>();
+            layouts.add(fragment.getParentLayout());
+            if (activity instanceof LaunchActivity) {
+                // Tablets: a locked chat in another pane counts too.
+                LaunchActivity launch = (LaunchActivity) activity;
+                layouts.add(launch.getActionBarLayout());
+                layouts.add(launch.getRightActionBarLayout());
+                layouts.add(launch.getLayersActionBarLayout());
+            }
+            for (INavigationLayout layout : layouts) {
+                if (layout == null || hide) {
+                    continue;
+                }
+                for (BaseFragment f : layout.getFragmentStack()) {
+                    if (isLockedScreen(f)) {
+                        hide = true;
+                        break;
+                    }
                 }
             }
         }
