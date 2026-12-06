@@ -23,6 +23,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import org.telegram.ui.ChatLock.ChatLock;
 
 public class FeedWidgetService extends RemoteViewsService {
     @Override
@@ -136,6 +137,10 @@ class FeedRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory, N
     public void onDataSetChanged() {
         if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
             messages.clear();
+            return;
+        }
+        if (ChatLock.isLocked(accountInstance.getCurrentAccount(), dialogId)) {
+            messages.clear(); // Chat Lock: the feed would show the locked channel's posts
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {

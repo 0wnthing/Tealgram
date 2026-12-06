@@ -12,6 +12,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import org.telegram.ui.ChatLock.ChatLock;
+
 public class NotificationCallbackReceiver extends BroadcastReceiver {
 
     @Override
@@ -25,6 +27,9 @@ public class NotificationCallbackReceiver extends BroadcastReceiver {
             return;
         }
         long did = intent.getLongExtra("did", 777000);
+        if (ChatLock.isLocked(currentAccount, did)) {
+            return; // Chat Lock: a notification posted before the chat was locked
+        }
         byte[] data = intent.getByteArrayExtra("data");
         int mid = intent.getIntExtra("mid", 0);
         SendMessagesHelper.getInstance(currentAccount).sendNotificationCallback(did, mid, data);

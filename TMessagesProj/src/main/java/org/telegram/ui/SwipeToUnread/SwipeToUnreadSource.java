@@ -18,6 +18,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
+import org.telegram.ui.ChatLock.ChatLock;
 
 /**
  * Which chats the row offers: every unread chat of the list the current chat was opened from, of any type.
@@ -133,6 +134,9 @@ public final class SwipeToUnreadSource {
             }
             if (controller.isPromoDialog(dialog.id, false)) {
                 continue;
+            }
+            if (ChatLock.needsUnlock(account, dialog.id)) {
+                continue; // Chat Lock: the swipe would preview and open it without the PIN
             }
             final SwipeToUnreadCandidate candidate = candidate(controller, dialog);
             if (candidate != null) {

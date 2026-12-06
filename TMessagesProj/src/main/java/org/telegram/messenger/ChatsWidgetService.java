@@ -32,6 +32,7 @@ import org.telegram.ui.EditWidgetActivity;
 
 import java.io.File;
 import java.util.ArrayList;
+import org.telegram.ui.ChatLock.ChatLock;
 
 public class ChatsWidgetService extends RemoteViewsService {
     @Override
@@ -324,6 +325,10 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
                 }
             }
 
+            if (ChatLock.shouldHidePreview(accountInstance.getCurrentAccount(), id)) {
+                messageString = LocaleController.getString(R.string.ChatLockHiddenPreview);
+                textColor = mContext.getResources().getColor(R.color.widget_text);
+            }
             rv.setTextViewText(R.id.shortcut_widget_item_time, LocaleController.stringForMessageListDate(message.messageOwner.date));
             rv.setTextViewText(R.id.shortcut_widget_item_message, messageString.toString());
             rv.setTextColor(R.id.shortcut_widget_item_message, textColor);
