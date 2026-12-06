@@ -86,6 +86,7 @@ import org.telegram.ui.Components.FloatingDebug.FloatingDebugController;
 import org.telegram.ui.Components.FloatingDebug.FloatingDebugProvider;
 import org.telegram.ui.Components.GroupCallPip;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.ChatLock.ChatLockGate;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Stories.StoryViewer;
 
@@ -1549,7 +1550,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     velocityTracker.addMovement(ev);
                     if (!transitionAnimationInProgress && !inPreviewMode && maybeStartTracking && !startedTracking && dx >= AndroidUtilities.getPixelsInCM(0.4f, true) && Math.abs(dx) / 3 > dy) {
                         BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
-                        if (currentFragment.canBeginSlide() && findScrollingChild(this, ev.getX(), ev.getY()) == null) {
+                        if (currentFragment.canBeginSlide() && findScrollingChild(this, ev.getX(), ev.getY()) == null && !chatLockBackBlocked()) {
                             startedTrackingX = (int) ev.getX();
                             prepareForMoving();
                         } else {
@@ -1582,7 +1583,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     if (!inPreviewMode && !transitionAnimationPreviewMode && !startedTracking && currentFragment.isSwipeBackEnabled(ev)) {
                         float velX = velocityTracker.getXVelocity();
                         float velY = velocityTracker.getYVelocity();
-                        if (velX >= 3500 && velX > Math.abs(velY) && currentFragment.canBeginSlide()) {
+                        if (velX >= 3500 && velX > Math.abs(velY) && currentFragment.canBeginSlide() && !chatLockBackBlocked()) {
                             startedTrackingX = (int) ev.getX();
                             prepareForMoving();
                             if (!beginTrackingSent) {
@@ -1664,6 +1665,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             return false; // the back closes the menu or the search of the header, see onBackInvoked
         }
         if (currentFragment.hasShownSheet() || !currentFragment.canBeginSlide()) {
+            return false;
+        }
+        // Chat Lock: no preview of a locked chat under this screen; the Back that follows asks for the PIN first.
+        if (fragmentsStack.size() > 1 && ChatLockGate.revealsLockedChat(fragmentsStack.get(fragmentsStack.size() - 2))) {
             return false;
         }
         predictiveBackHasProgress = false;
@@ -2067,9 +2072,14 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         boolean preview = params.preview;
         ActionBarPopupWindow.ActionBarPopupWindowLayout menu = params.menuView;
 
+        // Chat Lock: a locked chat is not created before its PIN; the same call runs again after it.
+        if (fragment != null && ChatLockGate.blockPresent(fragment, parentActivity, () -> presentFragment(chatLockRetryParams(params)))) {
+            return false;
+        }
         if (fragment == null || checkTransitionAnimation() || delegate != null && check && !delegate.needPresentFragment(this, params) || !fragment.onFragmentCreate()) {
             return false;
         }
+        ChatLockGate.attach(fragment);
         final EdgeToEdgeSupportMode edgeToEdgeSupportMode = fragment.getEdgeToEdgeSupportMode();
         final boolean isSupportEdgeToEdge = edgeToEdgeSupportMode != EdgeToEdgeSupportMode.NONE;
         final boolean drawNavigationBar = fragment.drawEdgeNavigationBar();
@@ -2446,14 +2456,41 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         checkBlackScreen(action);
     }
 
+    /**
+     * Chat Lock: a swipe back is about to show the screen under the top one. If that is a locked chat, no swipe
+     * starts; the PIN is asked and Back follows it.
+     */
+    private boolean chatLockBackBlocked() {
+        final int size = fragmentsStack.size();
+        return size > 1 && ChatLockGate.blockReveal(this, fragmentsStack.get(size - 1), fragmentsStack.get(size - 2), parentActivity, () -> closeLastFragment(true));
+    }
+
+    /** A held preview (the chat list's long press) cannot resume after the PIN popup: the chat opens normally. */
+    private static NavigationParams chatLockRetryParams(NavigationParams params) {
+        if (!params.preview) {
+            return params;
+        }
+        NavigationParams p = new NavigationParams(params.fragment);
+        p.removeLast = params.removeLast;
+        p.noAnimation = params.noAnimation;
+        p.checkPresentFromDelegate = params.checkPresentFromDelegate;
+        return p;
+    }
+
     @Override
     public boolean addFragmentToStack(BaseFragment fragment, int position) {
+        // Chat Lock: as in presentFragment. A screen added under others is added after the PIN, at the same place.
+        final int chatLockPosition = position;
+        if (ChatLockGate.blockPresent(fragment, parentActivity, () -> addFragmentToStack(fragment, chatLockPosition))) {
+            return false;
+        }
         if (delegate != null && !delegate.needAddFragmentToStack(fragment, this) || !fragment.onFragmentCreate()) {
             return false;
         }
         if (fragmentsStack.contains(fragment)) {
             return false;
         }
+        ChatLockGate.attach(fragment);
         fragment.setParentLayout(this);
         if (position == -1 || position == INavigationLayout.FORCE_NOT_ATTACH_VIEW) {
             if (!fragmentsStack.isEmpty()) {
@@ -2675,6 +2712,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             return;
         }
         if (delegate != null && !delegate.needCloseLastFragment(this) || checkTransitionAnimation() || fragmentsStack.isEmpty()) {
+            return;
+        }
+        // Chat Lock: Back would show a chat that locked while it was under this screen. The PIN first; this call runs again after it.
+        if (!inPreviewMode && !transitionAnimationPreviewMode && fragmentsStack.size() > 1 && ChatLockGate.blockReveal(this, fragmentsStack.get(fragmentsStack.size() - 1), fragmentsStack.get(fragmentsStack.size() - 2), parentActivity, () -> closeLastFragment(animated, forceNoAnimation))) {
             return;
         }
         if (parentActivity.getCurrentFocus() != null) {

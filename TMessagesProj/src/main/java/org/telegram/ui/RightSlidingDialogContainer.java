@@ -58,8 +58,13 @@ public abstract class RightSlidingDialogContainer extends FrameLayout {
         if (isPaused) {
             return;
         }
+        // Chat Lock: a locked forum's topics are shown after the PIN.
+        if (org.telegram.ui.ChatLock.ChatLockGate.blockPresent(fragment, AndroidUtilities.findActivity(getContext()), () -> presentFragment(navigationLayout, fragment))) {
+            return;
+        }
         this.navigationLayout = navigationLayout;
         if (fragment.onFragmentCreate()) {
+            org.telegram.ui.ChatLock.ChatLockGate.attach(fragment);
             fragment.setInPreviewMode(true);
             fragment.setParentLayout(navigationLayout);
             View view = fragment.performCreateView(getContext());

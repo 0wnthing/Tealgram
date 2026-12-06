@@ -152,6 +152,8 @@ public class ChatLockStateTest {
     public void aRestartLocksEverything() {
         state.setPin(ChatLockState.PIN_TYPE_PIN, "1234");
         state.setLocked(ACC, CHAT, true);
+        state.unlock(ACC, CHAT);
+        state.screenOpened(ACC, CHAT);
         assertTrue(state.isUnlocked(ACC, CHAT));
         assertTrue(reload().needsUnlock(ACC, CHAT));
     }
@@ -327,5 +329,48 @@ public class ChatLockStateTest {
         now += 10 * 60 * 60 * 1000L;
         assertTrue(state.appForegrounded(false).isEmpty());
         assertTrue(state.isUnlocked(ACC, CHAT));
+    }
+
+    @Test
+    public void aChatAddedFromThePageIsLockedAtOnce() {
+        state.setPin(ChatLockState.PIN_TYPE_PIN, "1234");
+        state.unlock(ACC, CHAT);
+        state.setLocked(ACC, CHAT, true);
+        assertTrue(state.needsUnlock(ACC, CHAT));
+        state.setLocked(ACC, GROUP, true);
+        assertTrue(state.needsUnlock(ACC, GROUP));
+    }
+
+    @Test
+    public void aLongTripToThePickerLocksLikeAnyBackground() {
+        withPinAndLockedChat();
+        state.unlock(ACC, CHAT);
+        state.screenOpened(ACC, CHAT);
+        state.appBackgrounded();
+        now += ChatLockState.ACTIVITY_RESULT_MAX_MS - 1;
+        assertTrue(state.appForegrounded(true).isEmpty());
+        state.appBackgrounded();
+        now += ChatLockState.ACTIVITY_RESULT_MAX_MS;
+        assertEquals(1, state.appForegrounded(true).size());
+        assertTrue(state.needsUnlock(ACC, CHAT));
+    }
+
+    @Test
+    public void anOpenGroupThatBecomesASupergroupStaysOpen() {
+        state.setPin(ChatLockState.PIN_TYPE_PIN, "1234");
+        state.setRelock(ChatLockState.RELOCK_IMMEDIATELY);
+        state.screenOpened(ACC, GROUP);
+        state.setLocked(ACC, GROUP, true);
+        state.migrateDialog(ACC, GROUP, -999);
+        assertTrue(state.isUnlocked(ACC, -999));
+        state.screenClosed(ACC, -999);
+        assertTrue(state.needsUnlock(ACC, -999));
+    }
+
+    @Test
+    public void verifyFailsIfThePinWasTurnedOff() {
+        state.setPin(ChatLockState.PIN_TYPE_PIN, "1234");
+        state.turnOff();
+        assertEquals(ChatLockState.Verification.WRONG, state.verify("1234"));
     }
 }

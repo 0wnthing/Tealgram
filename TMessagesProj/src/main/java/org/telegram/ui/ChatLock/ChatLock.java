@@ -105,6 +105,16 @@ public final class ChatLock {
 
     // ------------------------------------------------------------------ changes
 
+    public static void setPin(int type, String secret) {
+        state().setPin(type, secret);
+        changed(false);
+    }
+
+    public static void setFingerprintEnabled(boolean enabled) {
+        state().setFingerprintEnabled(enabled);
+        changed(false);
+    }
+
     public static void setLocked(int account, long dialogId, boolean lock) {
         if (isSupported(dialogId) && state().setLocked(accountKey(account), dialogId, lock)) {
             changed(true);
@@ -158,7 +168,7 @@ public final class ChatLock {
 
     private static boolean returningFromActivityResult;
 
-    /** LaunchActivity.onActivityResult: it runs before onStart/onResume of the same return. */
+    /** onActivityResult: it runs after onStart and just before onResume of the same return. */
     public static void onActivityResult() {
         returningFromActivityResult = true;
     }
@@ -170,14 +180,17 @@ public final class ChatLock {
         }
     }
 
-    /** The activity started again. Open chats whose Auto-lock ran out are covered by the gate. */
-    public static void onAppForegrounded() {
+    /**
+     * The activity resumed (onResume: an activity result is delivered just before it). Open chats whose Auto-lock ran
+     * out are covered by the gate. Without a background before it (a permission dialog's pause) it does nothing.
+     */
+    public static void onAppForegrounded(org.telegram.ui.ActionBar.INavigationLayout layout) {
         boolean fromResult = returningFromActivityResult;
         returningFromActivityResult = false;
         List<long[]> lockedNow = state().appForegrounded(fromResult);
         if (!lockedNow.isEmpty()) {
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.chatLockChanged);
-            ChatLockGate.onChatsLockedWhileAway();
+            ChatLockGate.onChatsLockedWhileAway(layout);
         }
     }
 
@@ -198,6 +211,7 @@ public final class ChatLock {
         long key = accountKey(account);
         if (key != 0) {
             state().migrateDialog(key, from, to);
+            changed(false);
         }
     }
 

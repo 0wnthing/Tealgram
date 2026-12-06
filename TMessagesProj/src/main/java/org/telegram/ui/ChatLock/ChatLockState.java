@@ -40,6 +40,8 @@ public final class ChatLockState {
     public static final int DEFAULT_RELOCK = 60;
     /** How long a chat stays open after the PIN was entered for it and before its screen exists. */
     public static final long GRACE_MS = 5000;
+    /** A trip to the camera or a picker longer than this (and than the chat's Auto-lock) locks like any other. */
+    public static final long ACTIVITY_RESULT_MAX_MS = 10 * 60 * 1000L;
 
     public interface Storage {
         String get(String key);
@@ -251,26 +253,39 @@ public final class ChatLockState {
         persistTries();
     }
 
-    public synchronized Verification verify(String secret) {
-        if (pinHash == null) {
-            return Verification.WRONG;
-        }
-        if (retryLeftMs() > 0) {
-            return Verification.THROTTLED;
-        }
-        boolean ok = secret != null && !secret.isEmpty() && constantTimeEquals(pinHash, toHex(hash(fromHex(pinSalt), secret)));
-        if (ok) {
-            badTries = 0;
-            retryUntil = 0;
-        } else {
-            badTries++;
-            if (badTries >= 5) {
-                // Same steps as Telegram's passcode: 5 s after the fifth wrong try, then 5 s more each time, at most 30 s.
-                retryUntil = clock.elapsedMs() + Math.min(maxRetryMs(), (badTries - 4) * 5000L);
+    /** Hashing takes a moment, so it runs outside the lock; only reading and recording the result hold it. */
+    public Verification verify(String secret) {
+        final String hash;
+        final String salt;
+        synchronized (this) {
+            if (pinHash == null) {
+                return Verification.WRONG;
             }
+            if (retryLeftMs() > 0) {
+                return Verification.THROTTLED;
+            }
+            hash = pinHash;
+            salt = pinSalt;
         }
-        persistTries();
-        return ok ? Verification.OK : Verification.WRONG;
+        boolean ok = secret != null && !secret.isEmpty() && constantTimeEquals(hash, toHex(hash(fromHex(salt), secret)));
+        synchronized (this) {
+            if (!hash.equals(pinHash)) {
+                // The PIN changed or was turned off meanwhile.
+                return Verification.WRONG;
+            }
+            if (ok) {
+                badTries = 0;
+                retryUntil = 0;
+            } else {
+                badTries++;
+                if (badTries >= 5) {
+                    // Same steps as Telegram's passcode: 5 s after the fifth wrong try, then 5 s more each time, at most 30 s.
+                    retryUntil = clock.elapsedMs() + Math.min(maxRetryMs(), (badTries - 4) * 5000L);
+                }
+            }
+            persistTries();
+            return ok ? Verification.OK : Verification.WRONG;
+        }
     }
 
     public synchronized long retryLeftMs() {
@@ -371,7 +386,7 @@ public final class ChatLockState {
 
     /**
      * Locks or unlocks a chat. Turning the lock on from inside the chat (its lock settings) keeps it open: the user
-     * just entered the PIN, so the chat counts as unlocked until they leave it.
+     * just entered the PIN, so the chat counts as unlocked until they leave it. A chat with no screen is locked at once.
      */
     public synchronized boolean setLocked(long account, long dialogId, boolean lock) {
         if (pinHash == null || account == 0 || dialogId == 0) {
@@ -384,9 +399,16 @@ public final class ChatLockState {
                 locked.put(account, ids);
             }
             ids.add(dialogId);
-            Open o = openOf(account, dialogId, true);
-            o.authorized = true;
-            o.leftAt = clock.elapsedMs();
+            // Locked from inside the chat (its lock settings): the PIN was just entered, so it stays open until left.
+            // Added from the Chat Lock page: it is locked at once.
+            Open o = openOf(account, dialogId, false);
+            if (o != null && o.screens > 0) {
+                o.authorized = true;
+                o.leftAt = clock.elapsedMs();
+            } else if (o != null) {
+                o.authorized = false;
+                o.graceUntil = 0;
+            }
         } else if (ids != null) {
             ids.remove(dialogId);
             if (ids.isEmpty()) {
@@ -545,7 +567,7 @@ public final class ChatLockState {
     /**
      * The app is back. Every open chat whose Auto-lock ran out while it was away is locked; they are returned so the
      * screens showing them can be covered. A return from a picker or the camera (an activity result) is not counted
-     * as leaving.
+     * as leaving, unless it took longer than {@link #ACTIVITY_RESULT_MAX_MS} and the chat's Auto-lock.
      */
     public synchronized List<long[]> appForegrounded(boolean fromActivityResult) {
         List<long[]> lockedNow = new ArrayList<>();
@@ -554,9 +576,6 @@ public final class ChatLockState {
         }
         long away = clock.elapsedMs() - backgroundAt;
         backgroundAt = -1;
-        if (fromActivityResult) {
-            return lockedNow;
-        }
         for (Iterator<Map.Entry<String, Open>> it = open.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, Open> e = it.next();
             Open o = e.getValue();
@@ -571,8 +590,11 @@ public final class ChatLockState {
                 // A chat already left keeps counting from when it was left.
                 continue;
             }
-            int seconds = effectiveRelock(key[0], key[1]);
-            if (o.authorized && away >= seconds * 1000L) {
+            long limit = effectiveRelock(key[0], key[1]) * 1000L;
+            if (fromActivityResult) {
+                limit = Math.max(limit, ACTIVITY_RESULT_MAX_MS);
+            }
+            if (o.authorized && away >= limit) {
                 o.authorized = false;
                 o.graceUntil = 0;
                 lockedNow.add(key);
@@ -617,7 +639,7 @@ public final class ChatLockState {
         persistChats();
     }
 
-    /** A group became a supergroup: the lock and the settings follow it. */
+    /** A group became a supergroup: the lock, the settings and whether it is open follow it. */
     public synchronized void migrateDialog(long account, long from, long to) {
         boolean changed = false;
         Set<Long> ids = locked.get(account);
@@ -629,6 +651,14 @@ public final class ChatLockState {
         if (map != null && map.containsKey(from)) {
             map.put(to, map.remove(from));
             changed = true;
+        }
+        Open o = open.remove(account + ":" + from);
+        if (o != null) {
+            Open target = openOf(account, to, true);
+            target.screens += o.screens;
+            target.authorized |= o.authorized;
+            target.leftAt = Math.max(target.leftAt, o.leftAt);
+            target.graceUntil = Math.max(target.graceUntil, o.graceUntil);
         }
         if (changed) {
             persistChats();
