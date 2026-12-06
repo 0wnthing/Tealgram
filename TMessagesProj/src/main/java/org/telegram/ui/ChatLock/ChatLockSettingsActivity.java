@@ -224,7 +224,7 @@ public class ChatLockSettingsActivity extends UniversalFragment implements Notif
         int offset = withDefault ? 1 : 0;
         CharSequence[] labels = new CharSequence[values.length + offset];
         if (withDefault) {
-            labels[0] = LocaleController.formatString(R.string.ChatLockDefaultValue, relockText(ChatLock.state().getRelock()));
+            labels[0] = getString(R.string.ChatLockDefault);
         }
         for (int i = 0; i < values.length; i++) {
             labels[i + offset] = relockText(values[i]);

@@ -2,6 +2,7 @@ package org.telegram.ui.ChatLock;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -25,7 +26,9 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.ScaleStateListAnimator;
 
 /**
  * The keypad Chat Lock asks with: a title, four dots and a number pad for a PIN, or a field for a password. It knows
@@ -53,6 +56,10 @@ public class ChatLockPinView extends LinearLayout {
     private final LinearLayout keypad;
     private final TextView switchView;
     private ImageView fingerprintKey;
+    private final ImageView lock;
+    /** How filled each dot is, 0..1, animated toward its digit being there or not. */
+    private final float[] dotFill = new float[ChatLockState.PIN_LENGTH];
+    private final ValueAnimator[] dotAnimators = new ValueAnimator[ChatLockState.PIN_LENGTH];
     private Listener listener;
 
     private final StringBuilder digits = new StringBuilder();
@@ -67,7 +74,7 @@ public class ChatLockPinView extends LinearLayout {
         setGravity(Gravity.CENTER_HORIZONTAL);
         setPadding(0, dp(20), 0, dp(12));
 
-        ImageView lock = new ImageView(context);
+        lock = new ImageView(context);
         lock.setImageResource(R.drawable.ic_lock_header);
         lock.setColorFilter(new PorterDuffColorFilter(color(Theme.key_featuredStickers_addButton), PorterDuff.Mode.SRC_IN));
         lock.setScaleType(ImageView.ScaleType.CENTER);
@@ -121,6 +128,21 @@ public class ChatLockPinView extends LinearLayout {
         doneButton.setOnClickListener(v -> submitPassword());
         addView(doneButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL, 24, 8, 24, 8));
 
+        // Above the keypad, so the PIN / password switch is never under the navigation bar or the keyboard.
+        switchView = new TextView(context);
+        switchView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        switchView.setTextColor(color(Theme.key_featuredStickers_addButton));
+        switchView.setGravity(Gravity.CENTER);
+        switchView.setPadding(dp(12), dp(10), dp(12), dp(10));
+        switchView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(8), 0, color(Theme.key_listSelector)));
+        switchView.setOnClickListener(v -> {
+            if (listener != null) {
+                listener.onSwitch();
+            }
+        });
+        switchView.setVisibility(GONE);
+        addView(switchView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 4));
+
         keypad = new LinearLayout(context);
         keypad.setOrientation(VERTICAL);
         String[] labels = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "<"};
@@ -169,25 +191,12 @@ public class ChatLockPinView extends LinearLayout {
                     digit.setOnClickListener(v -> addDigit(label));
                     key = digit;
                 }
+                ScaleStateListAnimator.apply(key, .12f, 1.6f);
                 line.addView(key, LayoutHelper.createLinear(64, 64, Gravity.CENTER, 14, 2, 14, 2));
             }
             keypad.addView(line, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
         addView(keypad, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 4, 0, 0));
-
-        switchView = new TextView(context);
-        switchView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        switchView.setTextColor(color(Theme.key_featuredStickers_addButton));
-        switchView.setGravity(Gravity.CENTER);
-        switchView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        switchView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(8), 0, color(Theme.key_listSelector)));
-        switchView.setOnClickListener(v -> {
-            if (listener != null) {
-                listener.onSwitch();
-            }
-        });
-        switchView.setVisibility(GONE);
-        addView(switchView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 6, 0, 0));
 
         setPinType(ChatLockState.PIN_TYPE_PIN);
     }
@@ -201,6 +210,11 @@ public class ChatLockPinView extends LinearLayout {
     }
 
     public void setTitle(CharSequence title) {
+        if (titleView.getText() != null && titleView.getText().length() > 0 && !TextUtils.equals(titleView.getText(), title)) {
+            // A new step (create, then repeat): the title fades in.
+            titleView.setAlpha(0f);
+            titleView.animate().alpha(1f).setDuration(200).start();
+        }
         titleView.setText(title);
     }
 
@@ -269,7 +283,50 @@ public class ChatLockPinView extends LinearLayout {
     public void clear() {
         digits.setLength(0);
         passwordField.setText("");
+        for (int i = 0; i < dotFill.length; i++) {
+            if (dotFill[i] > 0) {
+                animateDot(i, false);
+            }
+        }
         dotsView.invalidate();
+    }
+
+    private void animateDot(int index, boolean fill) {
+        if (index < 0 || index >= dotFill.length) {
+            return;
+        }
+        if (dotAnimators[index] != null) {
+            dotAnimators[index].cancel();
+        }
+        ValueAnimator animator = ValueAnimator.ofFloat(dotFill[index], fill ? 1f : 0f);
+        animator.addUpdateListener(a -> {
+            dotFill[index] = (float) a.getAnimatedValue();
+            dotsView.invalidate();
+        });
+        animator.setDuration(fill ? 260 : 160);
+        animator.setInterpolator(fill ? CubicBezierInterpolator.EASE_OUT_BACK : CubicBezierInterpolator.EASE_OUT);
+        dotAnimators[index] = animator;
+        animator.start();
+    }
+
+    /** The popup appearing: the content rises and fades in, the lock pops. */
+    public void animateIn() {
+        setAlpha(0f);
+        setTranslationY(dp(16));
+        animate().alpha(1f).translationY(0).setStartDelay(40).setDuration(320).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+        lock.setScaleX(.5f);
+        lock.setScaleY(.5f);
+        lock.animate().scaleX(1f).scaleY(1f).setStartDelay(100).setDuration(380).setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK).start();
+    }
+
+    /** The right PIN: a short pulse of the dots and the lock before the popup goes. */
+    public void animateSuccess(Runnable end) {
+        View target = pinType == ChatLockState.PIN_TYPE_PIN ? dotsView : passwordField;
+        target.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110).setInterpolator(CubicBezierInterpolator.EASE_OUT).withEndAction(() ->
+                target.animate().scaleX(1f).scaleY(1f).setDuration(140).setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK).start()).start();
+        lock.animate().scaleX(1.15f).scaleY(1.15f).setDuration(110).withEndAction(() ->
+                lock.animate().scaleX(1f).scaleY(1f).setDuration(140).start()).start();
+        postDelayed(end, 200);
     }
 
     private void addDigit(String digit) {
@@ -277,7 +334,7 @@ public class ChatLockPinView extends LinearLayout {
             return;
         }
         digits.append(digit);
-        dotsView.invalidate();
+        animateDot(digits.length() - 1, true);
         if (digits.length() == ChatLockState.PIN_LENGTH) {
             final String secret = digits.toString();
             // Let the fourth dot show before the answer.
@@ -294,7 +351,7 @@ public class ChatLockPinView extends LinearLayout {
             return;
         }
         digits.setLength(digits.length() - 1);
-        dotsView.invalidate();
+        animateDot(digits.length(), false);
     }
 
     private void submitPassword() {
@@ -332,10 +389,13 @@ public class ChatLockPinView extends LinearLayout {
             float x = (getWidth() - total) / 2f;
             float y = getHeight() / 2f;
             for (int i = 0; i < ChatLockState.PIN_LENGTH; i++) {
-                if (i < digits.length()) {
-                    canvas.drawCircle(x + i * gap, y, r, fill);
-                } else {
-                    canvas.drawCircle(x + i * gap, y, r - stroke.getStrokeWidth() / 2f, stroke);
+                float f = Math.max(0f, dotFill[i]);
+                float cx = x + i * gap;
+                // The ring stays; the filled dot grows out of it (a little past full, then settles).
+                canvas.drawCircle(cx, y, r - stroke.getStrokeWidth() / 2f, stroke);
+                if (f > 0) {
+                    fill.setAlpha((int) (255 * Math.min(1f, f)));
+                    canvas.drawCircle(cx, y, r * f, fill);
                 }
             }
         }

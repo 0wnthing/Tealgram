@@ -115,15 +115,11 @@ public class ChatLockChatSettingsActivity extends UniversalFragment implements N
         items.add(UItem.asShadow(getString(R.string.ChatLockChatInfo)));
 
         Boolean hide = s.getChatHidePreview(key, dialogId);
-        String hideText = hide == null
-                ? LocaleController.formatString(R.string.ChatLockDefaultValue, getString(s.isHidePreview() ? R.string.ChatLockOn : R.string.ChatLockOff))
-                : getString(hide ? R.string.ChatLockOn : R.string.ChatLockOff);
+        String hideText = hide == null ? getString(R.string.ChatLockDefault) : getString(hide ? R.string.ChatLockOn : R.string.ChatLockOff);
         items.add(UItem.asButton(ID_HIDE, getString(R.string.ChatLockHidePreviews), hideText));
 
         int relock = s.getChatRelock(key, dialogId);
-        String relockText = relock < 0
-                ? LocaleController.formatString(R.string.ChatLockDefaultValue, ChatLockSettingsActivity.relockText(s.getRelock()))
-                : ChatLockSettingsActivity.relockText(relock);
+        String relockText = relock < 0 ? getString(R.string.ChatLockDefault) : ChatLockSettingsActivity.relockText(relock);
         items.add(UItem.asButton(ID_AUTOLOCK, getString(R.string.AutoLock), relockText));
         items.add(UItem.asShadow(null));
     }
@@ -152,7 +148,7 @@ public class ChatLockChatSettingsActivity extends UniversalFragment implements N
             return;
         }
         CharSequence[] labels = {
-                LocaleController.formatString(R.string.ChatLockDefaultValue, getString(ChatLock.state().isHidePreview() ? R.string.ChatLockOn : R.string.ChatLockOff)),
+                getString(R.string.ChatLockDefault),
                 getString(R.string.ChatLockOn),
                 getString(R.string.ChatLockOff)
         };

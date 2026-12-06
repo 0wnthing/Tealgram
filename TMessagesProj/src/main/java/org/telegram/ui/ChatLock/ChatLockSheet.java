@@ -61,7 +61,6 @@ public class ChatLockSheet extends BottomSheet {
         super(context, true, resourcesProvider);
         this.mode = mode;
         fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
-        setApplyBottomPadding(false);
         if (cover) {
             setDimBehindAlpha(255);
             setCanDismissWithTouchOutside(false);
@@ -335,6 +334,7 @@ public class ChatLockSheet extends BottomSheet {
     @Override
     public void show() {
         super.show();
+        pinView.animateIn();
         if (mode != MODE_CREATE && !biometricShown && canUseFingerprint()) {
             biometricShown = true;
             AndroidUtilities.runOnUIThread(this::showBiometric, 250);
@@ -353,8 +353,13 @@ public class ChatLockSheet extends BottomSheet {
             return;
         }
         succeeded = true;
+        pinView.setInputEnabled(false);
         AndroidUtilities.hideKeyboard(pinView.getPasswordField());
-        dismiss();
+        pinView.animateSuccess(() -> {
+            if (isShowing()) {
+                dismiss();
+            }
+        });
     }
 
     @Override
