@@ -193,6 +193,13 @@ public class ChatLockStateTest {
         assertFalse(reload().hasPin());
     }
 
+    @Test
+    public void logoutOfAnAccountWithoutLockedChatsKeepsThePin() {
+        state.setPin(ChatLockState.PIN_TYPE_PIN, "1234");
+        state.removeAccount(ACC);
+        assertTrue(state.hasPin());
+    }
+
     // ------------------------------------------------------------------ previews and a chat's own settings
 
     @Test

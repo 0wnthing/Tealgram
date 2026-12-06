@@ -667,6 +667,8 @@ public final class ChatLockState {
 
     /** The account logged out: its locked chats go with it. */
     public synchronized void removeAccount(long account) {
+        Set<Long> removed = locked.get(account);
+        boolean hadLocked = removed != null && !removed.isEmpty();
         if (locked.remove(account) != null | settings.remove(account) != null) {
             persistChats();
         }
@@ -676,8 +678,9 @@ public final class ChatLockState {
             }
         }
         // Logging out is the way back for a forgotten PIN on an account with no cloud password: once no account has
-        // a locked chat, the PIN guards nothing and goes too.
-        if (pinHash != null && !hasAnyLocked()) {
+        // a locked chat, the PIN guards nothing and goes too. Only when this account had some: a PIN just set, with
+        // nothing locked yet, stays when another account logs out.
+        if (hadLocked && pinHash != null && !hasAnyLocked()) {
             turnOff();
         }
     }

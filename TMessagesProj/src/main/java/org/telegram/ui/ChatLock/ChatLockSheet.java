@@ -48,8 +48,6 @@ public class ChatLockSheet extends BottomSheet {
     private final boolean cover;
     private final Context context;
     private final ChatLockPinView pinView;
-    /** Whose cloud password "Forgot PIN?" asks for. */
-    private int account = UserConfig.selectedAccount;
     /** What a reset through the cloud password leads to; null: a new PIN, then what the right PIN would have done. */
     private Runnable onCloudVerified;
     private Runnable onSuccess;
@@ -99,7 +97,6 @@ public class ChatLockSheet extends BottomSheet {
             return null;
         }
         ChatLockSheet sheet = new ChatLockSheet(context, MODE_UNLOCK, cover, null);
-        sheet.account = account;
         String name = dialogName(account, dialogId);
         sheet.pinView.setTitle(name.isEmpty() ? LocaleController.getString(R.string.ChatLock) : LocaleController.formatString(R.string.ChatLockUnlockNamed, name));
         sheet.setupVerify(() -> {
@@ -173,6 +170,7 @@ public class ChatLockSheet extends BottomSheet {
 
     /** Closes the popup on screen, as if the user cancelled. */
     public static void dismissCurrent() {
+        ChatLockCloudReset.dismissCurrent();
         if (showing != null) {
             showing.dismiss();
         }
@@ -183,6 +181,7 @@ public class ChatLockSheet extends BottomSheet {
      * for), or null.
      */
     public static Runnable interruptCurrent() {
+        ChatLockCloudReset.dismissCurrent();
         ChatLockSheet sheet = showing;
         if (sheet == null || !sheet.isShowing()) {
             return null;
@@ -256,10 +255,10 @@ public class ChatLockSheet extends BottomSheet {
         updateThrottle();
     }
 
-    /** "Forgot PIN?": the account's cloud password instead; then a new PIN (the locked chats stay) and on as if unlocked. */
+    /** "Forgot PIN?": the cloud passwords of the accounts with locked chats instead; then a new PIN (the locked chats stay) and on as if unlocked. */
     private void forgot() {
         AndroidUtilities.hideKeyboard(pinView.getPasswordField());
-        ChatLockCloudReset.start(context, account, () -> {
+        ChatLockCloudReset.start(context, () -> {
             if (!isShowing() || succeeded) {
                 return;
             }

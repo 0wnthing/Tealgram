@@ -12219,7 +12219,8 @@
     <string name="ChatLockForgotPassword">Forgot password?</string>
     <string name="ChatLockForgotTitle">Reset Chat PIN</string>
     <string name="ChatLockForgotText">Enter your Telegram cloud password instead.</string>
-    <string name="ChatLockForgotNoCloud">This account has no cloud password. To start over, log out of the accounts with locked chats.</string>
+    <string name="ChatLockForgotTextAccount">Enter the Telegram cloud password of %1$s.</string>
+    <string name="ChatLockForgotNoCloud">An account with locked chats has no cloud password. To start over, log out of the accounts with locked chats.</string>
     <string name="ChatLockPinSet">Chat PIN set</string>
     <string name="ChatLockChatInfo">Asks for your chat PIN to open this chat.</string>
 </resources>

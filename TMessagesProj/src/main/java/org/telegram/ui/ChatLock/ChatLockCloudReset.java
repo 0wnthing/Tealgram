@@ -13,6 +13,8 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SRPHelper;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
@@ -25,38 +27,104 @@ import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.TwoStepVerificationActivity;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 /**
- * "Forgot PIN?": the account's Telegram cloud password (two-step verification) stands in for the chat PIN. It is
- * checked by the server the way Telegram's own password screens check it (SRP, {@code account.getPasswordSettings}),
- * so the server's own limits on tries apply. Without a cloud password there is no way back but logging out.
+ * "Forgot PIN?": Telegram cloud passwords (two-step verification) stand in for the chat PIN. The PIN is shared by all
+ * accounts, so every account that has locked chats must give its own cloud password, one after the other; otherwise
+ * someone could add their own account and reset the owner's PIN with it. Each is checked by the server the way
+ * Telegram's own password screens check it (SRP, {@code account.getPasswordSettings}), so the server's limits on tries
+ * apply. If one of them has no cloud password there is no way back but logging out.
  */
 public class ChatLockCloudReset {
 
     private ChatLockCloudReset() {
     }
 
-    /** {@code onVerified} runs once the cloud password of {@code account} is right. */
-    public static void start(Context context, int account, Runnable onVerified) {
+    private static AlertDialog current;
+
+    /** The accounts whose cloud password a reset needs: those with locked chats; with none, the current one. */
+    static List<Integer> accountsToCheck() {
+        List<Integer> accounts = new ArrayList<>();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated() && !ChatLock.getLockedChats(a).isEmpty()) {
+                accounts.add(a);
+            }
+        }
+        if (accounts.isEmpty()) {
+            accounts.add(UserConfig.selectedAccount);
+        }
+        return accounts;
+    }
+
+    /** {@code onVerified} runs once the cloud password of every account with locked chats was right. */
+    public static void start(Context context, Runnable onVerified) {
         if (context == null) {
             return;
         }
+        List<Integer> accounts = accountsToCheck();
         AlertDialog progress = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
         progress.setCanCancel(false);
         progress.showDelayed(300);
-        fetchPassword(account, (password, error) -> {
-            progress.dismiss();
-            if (password == null) {
-                showText(context, error != null ? error : LocaleController.getString(R.string.ErrorOccurred));
-            } else if (!password.has_password) {
-                showText(context, LocaleController.getString(R.string.ChatLockForgotNoCloud));
-            } else if (!TwoStepVerificationActivity.canHandleCurrentPassword(password, false)) {
-                AlertsCreator.showUpdateAppAlert(context, LocaleController.getString(R.string.UpdateAppAlert), true);
-            } else {
-                askPassword(context, account, password, onVerified);
+        current = progress;
+        // All passwords first: if any account has none, nothing is asked at all.
+        TL_account.Password[] passwords = new TL_account.Password[accounts.size()];
+        int[] left = {accounts.size()};
+        boolean[] failed = {false};
+        for (int i = 0; i < accounts.size(); i++) {
+            int index = i;
+            fetchPassword(accounts.get(i), (password, error) -> {
+                if (failed[0] || current != progress) {
+                    // Failed already, or the popup it was for went away meanwhile.
+                    return;
+                }
+                if (password == null) {
+                    failed[0] = true;
+                    progress.dismiss();
+                    showText(context, error != null ? error : LocaleController.getString(R.string.ErrorOccurred));
+                    return;
+                }
+                passwords[index] = password;
+                if (--left[0] > 0) {
+                    return;
+                }
+                progress.dismiss();
+                for (TL_account.Password p : passwords) {
+                    if (!p.has_password) {
+                        showText(context, LocaleController.getString(R.string.ChatLockForgotNoCloud));
+                        return;
+                    }
+                    if (!TwoStepVerificationActivity.canHandleCurrentPassword(p, false)) {
+                        AlertsCreator.showUpdateAppAlert(context, LocaleController.getString(R.string.UpdateAppAlert), true);
+                        return;
+                    }
+                }
+                askNext(context, accounts, passwords, 0, onVerified);
+            });
+        }
+    }
+
+    private static void askNext(Context context, List<Integer> accounts, TL_account.Password[] passwords, int index, Runnable onVerified) {
+        if (index >= accounts.size()) {
+            if (onVerified != null) {
+                onVerified.run();
             }
-        });
+            return;
+        }
+        String who = accounts.size() > 1 ? UserObject.getUserName(UserConfig.getInstance(accounts.get(index)).getCurrentUser()) : null;
+        askPassword(context, accounts.get(index), passwords[index], who, () -> askNext(context, accounts, passwords, index + 1, onVerified));
+    }
+
+    /** Closes a cloud password dialog that is up (the popup it was for went away). */
+    public static void dismissCurrent() {
+        if (current != null) {
+            AlertDialog dialog = current;
+            current = null;
+            dialog.dismiss();
+        }
     }
 
     private interface PasswordCallback {
@@ -72,10 +140,10 @@ public class ChatLockCloudReset {
             } else {
                 callback.run(null, error != null ? error.text : null);
             }
-        }), ConnectionsManager.RequestFlagWithoutLogin);
+        }));
     }
 
-    private static void askPassword(Context context, int account, TL_account.Password password, Runnable onVerified) {
+    private static void askPassword(Context context, int account, TL_account.Password password, String who, Runnable onVerified) {
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle(LocaleController.getString(R.string.ChatLockForgotTitle));
         builder.setPositiveButton(LocaleController.getString(R.string.ChatLockNext), null);
@@ -86,7 +154,8 @@ public class ChatLockCloudReset {
         builder.setView(layout);
 
         TextView message = new TextView(context);
-        message.setText(LocaleController.getString(R.string.ChatLockForgotText));
+        CharSequence info = who == null ? LocaleController.getString(R.string.ChatLockForgotText) : LocaleController.formatString(R.string.ChatLockForgotTextAccount, who);
+        message.setText(info);
         message.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         message.setPadding(dp(23), dp(12), dp(23), dp(6));
         ThemeBind.textColor(message, Theme.key_dialogTextBlack);
@@ -115,8 +184,9 @@ public class ChatLockCloudReset {
             AndroidUtilities.showKeyboard(field);
         }));
         dialog.show();
+        current = dialog;
 
-        final TL_account.Password[] current = {password};
+        final TL_account.Password[] challenge = {password};
         final boolean[] busy = {false};
         Runnable submit = () -> {
             if (busy[0]) {
@@ -130,11 +200,15 @@ public class ChatLockCloudReset {
             busy[0] = true;
             org.telegram.messenger.browser.Browser.Progress loading = dialog.makeButtonLoading(AlertDialog.BUTTON_POSITIVE, false, true);
             loading.init();
-            check(account, current, text, true, result -> {
+            check(account, challenge, text, true, result -> {
                 busy[0] = false;
                 loading.end();
                 if (result == null) {
                     AndroidUtilities.hideKeyboard(field);
+                    if (current != dialog) {
+                        return;
+                    }
+                    current = null;
                     dialog.dismiss();
                     if (onVerified != null) {
                         onVerified.run();
@@ -153,6 +227,9 @@ public class ChatLockCloudReset {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> submit.run());
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
             AndroidUtilities.hideKeyboard(field);
+            if (current == dialog) {
+                current = null;
+            }
             dialog.dismiss();
         });
         field.setOnEditorActionListener((v, actionId, event) -> {
@@ -169,9 +246,9 @@ public class ChatLockCloudReset {
         void run(String result);
     }
 
-    private static void check(int account, TL_account.Password[] current, String text, boolean mayRefetch, CheckCallback callback) {
+    private static void check(int account, TL_account.Password[] challenge, String text, boolean mayRefetch, CheckCallback callback) {
         final byte[] passwordBytes = AndroidUtilities.getStringBytes(text);
-        final TL_account.Password password = current[0];
+        final TL_account.Password password = challenge[0];
         Utilities.globalQueue.postRunnable(() -> {
             if (!(password.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)) {
                 AndroidUtilities.runOnUIThread(() -> callback.run(""));
@@ -194,8 +271,8 @@ public class ChatLockCloudReset {
                         if (fresh == null) {
                             callback.run(LocaleController.getString(R.string.ErrorOccurred));
                         } else {
-                            current[0] = fresh;
-                            check(account, current, text, false, callback);
+                            challenge[0] = fresh;
+                            check(account, challenge, text, false, callback);
                         }
                     });
                 } else if ("PASSWORD_HASH_INVALID".equals(error.text)) {
@@ -208,7 +285,7 @@ public class ChatLockCloudReset {
                     callback.run(error.text != null ? error.text : LocaleController.getString(R.string.ErrorOccurred));
                 }
             });
-            ConnectionsManager.getInstance(account).sendRequest(req, delegate, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+            ConnectionsManager.getInstance(account).sendRequest(req, delegate, ConnectionsManager.RequestFlagFailOnServerErrors);
         });
     }
 

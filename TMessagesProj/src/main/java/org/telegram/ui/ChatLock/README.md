@@ -25,8 +25,8 @@ Lock single chats behind their own PIN (or password), separate from Telegram's p
 The PIN is stored only as a salted PBKDF2 hash, in the app's private `chat_lock` preferences, with the list of locked
 chats per account (by user id). One PIN for every account; each account has its own locked chats. Logging out of an
 account clears its list. Nothing is backed up (Telegram's backup agent saves only login tokens). Five wrong tries wait
-5 s, then 5 s more each time, up to 30 s, as Telegram's passcode does. **Forgot PIN?** shows on the popup after a wrong try: the
-account's Telegram cloud password (two-step verification), checked by the server, stands in for the PIN; then a new
+5 s, then 5 s more each time, up to 30 s, as Telegram's passcode does. **Forgot PIN?** shows on the popup after a wrong try: every
+account with locked chats gives its Telegram cloud password (two-step verification), checked by the server; then a new
 PIN is set and the locked chats stay. Without a cloud password, logging out of the accounts with locked chats clears
 the PIN (it goes once no account has a locked chat).
 
