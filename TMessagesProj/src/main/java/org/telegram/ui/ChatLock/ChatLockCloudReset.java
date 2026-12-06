@@ -67,7 +67,19 @@ public class ChatLockCloudReset {
         }
         List<Integer> accounts = accountsToCheck();
         AlertDialog progress = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
-        progress.setCanCancel(false);
+        // Offline, the requests wait for a connection: the spinner can always be cancelled.
+        progress.setCanCancel(true);
+        int[] requests = new int[accounts.size()];
+        progress.setOnCancelListener(d -> {
+            if (current == progress) {
+                current = null;
+            }
+            for (int i = 0; i < requests.length; i++) {
+                if (requests[i] != 0) {
+                    ConnectionsManager.getInstance(accounts.get(i)).cancelRequest(requests[i], true);
+                }
+            }
+        });
         progress.showDelayed(300);
         current = progress;
         // All passwords first: if any account has none, nothing is asked at all.
@@ -76,7 +88,8 @@ public class ChatLockCloudReset {
         boolean[] failed = {false};
         for (int i = 0; i < accounts.size(); i++) {
             int index = i;
-            fetchPassword(accounts.get(i), (password, error) -> {
+            requests[i] = fetchPassword(accounts.get(i), (password, error) -> {
+                requests[index] = 0;
                 if (failed[0] || current != progress) {
                     // Failed already, or the popup it was for went away meanwhile.
                     return;
@@ -131,8 +144,8 @@ public class ChatLockCloudReset {
         void run(TL_account.Password password, String error);
     }
 
-    private static void fetchPassword(int account, PasswordCallback callback) {
-        ConnectionsManager.getInstance(account).sendRequest(new TL_account.getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+    private static int fetchPassword(int account, PasswordCallback callback) {
+        return ConnectionsManager.getInstance(account).sendRequest(new TL_account.getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (response instanceof TL_account.Password) {
                 TL_account.Password password = (TL_account.Password) response;
                 TwoStepVerificationActivity.initPasswordNewAlgo(password);
