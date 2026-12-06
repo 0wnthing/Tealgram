@@ -152,6 +152,8 @@ android {
         minSdk 23
         targetSdk 36
         versionName APP_VERSION_NAME
+        // In-app updates come from this GitHub repo's latest release. Empty (-PUPDATE_REPO=) turns them off.
+        buildConfigField "String", "UPDATE_REPO", "\"" + (project.findProperty("UPDATE_REPO") ?: "") + "\""
         ndkVersion "27.2.12479018"
 
         multiDexEnabled true
