@@ -34,6 +34,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -213,6 +214,18 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
         FileLoader.getInstance(currentAccount).getCurrentLoadingFiles(currentLoadingFiles);
     }
 
+    private void removeChatLocked(ArrayList<MessageObject> list) {
+        if (list == null) {
+            return;
+        }
+        for (int i = list.size() - 1; i >= 0; i--) {
+            MessageObject m = list.get(i);
+            if (m != null && ChatLock.isLocked(currentAccount, m.getDialogId())) {
+                list.remove(i);
+            }
+        }
+    }
+
     public void setPagesPaddings(int top, int bottom) {
         setPagesPaddings(top, bottom, false);
     }
@@ -377,6 +390,9 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
     }
 
     private void updateListInternal(boolean animated, ArrayList<MessageObject> currentLoadingFilesTmp, ArrayList<MessageObject> recentLoadingFilesTmp) {
+        // Chat Lock: files from locked chats are left out, they would show the chat's media and open it.
+        removeChatLocked(currentLoadingFilesTmp);
+        removeChatLocked(recentLoadingFilesTmp);
         if (animated) {
             int oldDownloadingFilesHeader = downloadingFilesHeader;
             int oldDownloadingFilesStartRow = downloadingFilesStartRow;

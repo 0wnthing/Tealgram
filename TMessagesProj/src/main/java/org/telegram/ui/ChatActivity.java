@@ -4161,6 +4161,11 @@ public class ChatActivity extends BaseFragment implements
         backButton.setOnTouchListener(new LongPressListenerWithMovingGesture() {
             @Override
             public void onLongPress() {
+                // Chat Lock: in a locked chat with no history to go back through, a long press closes and locks it.
+                if (org.telegram.ui.ChatLock.ChatLockGate.lockAndClose(ChatActivity.this, BackButtonMenu.hasHistory(ChatActivity.this, dialog_id, getTopicId()))) {
+                    tapConfirmedOrCanceled = true;
+                    return;
+                }
                 scrimPopupWindow = BackButtonMenu.show(ChatActivity.this, backButton, dialog_id, getTopicId(), themeDelegate);
                 if (scrimPopupWindow != null) {
                     setSubmenu(scrimPopupWindow);

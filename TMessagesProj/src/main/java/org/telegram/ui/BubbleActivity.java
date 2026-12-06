@@ -236,6 +236,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        org.telegram.ui.ChatLock.ChatLock.onActivityResult();
         super.onActivityResult(requestCode, resultCode, data);
         ThemeEditorView editorView = ThemeEditorView.getInstance();
         if (editorView != null) {
@@ -273,6 +274,13 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
             passcodeView.onResume();
         }
         instance = this;
+        org.telegram.ui.ChatLock.ChatLock.onAppForegrounded(actionBarLayout);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        org.telegram.ui.ChatLock.ChatLock.onAppBackgrounded();
     }
 
     private void onPasscodePause() {

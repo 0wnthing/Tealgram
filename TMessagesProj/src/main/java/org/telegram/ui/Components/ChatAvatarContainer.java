@@ -276,6 +276,8 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
                     openProfile(true);
                 }
             });
+            // Chat Lock: a long press on the chat's picture opens its lock settings.
+            avatarImageView.setOnLongClickListener(v -> org.telegram.ui.ChatLock.ChatLockChatSettingsActivity.openFrom(parentFragment));
         }
 
         titleTextView = new SimpleTextConnectedView(context, titleTextLargerCopyView);

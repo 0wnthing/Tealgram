@@ -641,6 +641,7 @@ public abstract class BaseFragment {
 
     @CallSuper
     public void onFragmentDestroy() {
+        org.telegram.ui.ChatLock.ChatLockGate.detach(this);
         getConnectionsManager().cancelRequestsForGuid(classGuid);
         getMessagesStorage().cancelTasksForGuid(classGuid);
         isFinished = true;
@@ -680,6 +681,7 @@ public abstract class BaseFragment {
     @CallSuper
     public void onResume() {
         isPaused = false;
+        org.telegram.ui.ChatLock.ChatLockGate.onFragmentResumed(this);
         if (actionBar != null) {
             actionBar.onResume();
         }

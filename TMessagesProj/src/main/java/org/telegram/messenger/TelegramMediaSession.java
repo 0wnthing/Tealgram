@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import org.telegram.ui.ChatLock.ChatLock;
 
 @SuppressLint("StaticFieldLeak")
 public class TelegramMediaSession {
@@ -155,6 +156,11 @@ public class TelegramMediaSession {
 
     public ArrayList<Long> getMusicDialogsSortedByVisibleOrder() {
         ArrayList<Long> sorted = new ArrayList<>(dialogs);
+        for (int i = sorted.size() - 1; i >= 0; i--) {
+            if (ChatLock.isLocked(currentAccount, sorted.get(i))) {
+                sorted.remove(i);
+            }
+        }
         ArrayList<TLRPC.Dialog> all = MessagesController.getInstance(currentAccount).getAllDialogs();
         final java.util.HashMap<Long, Integer> rank = new java.util.HashMap<>();
         for (int i = 0; i < all.size(); i++) {
@@ -326,7 +332,14 @@ public class TelegramMediaSession {
                     return;
                 }
                 dialogs.clear();
-                dialogs.addAll(loadedDialogs);
+                for (int i = 0; i < loadedDialogs.size(); i++) {
+                    if (!ChatLock.isLocked(account, loadedDialogs.get(i))) { // Chat Lock: a locked chat's music is its media
+                        dialogs.add(loadedDialogs.get(i));
+                    }
+                }
+                if (lastSelectedDialog != 0 && ChatLock.isLocked(account, lastSelectedDialog)) {
+                    lastSelectedDialog = 0;
+                }
                 users.clear();
                 for (int i = 0; i < loadedUsers.size(); i++) {
                     users.put(loadedUsers.keyAt(i), loadedUsers.valueAt(i));
@@ -439,6 +452,9 @@ public class TelegramMediaSession {
         if (MEDIA_ID_ROOT.equals(parentMediaId)) {
             for (int a = 0; a < dialogs.size(); a++) {
                 long dialogId = dialogs.get(a);
+                if (ChatLock.isLocked(currentAccount, dialogId)) {
+                    continue;
+                }
                 android.media.MediaDescription.Builder builder = new android.media.MediaDescription.Builder()
                         .setMediaId(MEDIA_ID_CHAT_PREFIX + dialogId);
                 TLRPC.FileLocation avatar = null;

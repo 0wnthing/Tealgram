@@ -82,6 +82,7 @@ import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.tgnet.tl.TL_chatlists;
 import org.telegram.tgnet.tl.TL_update;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.ActionBarLayout;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -8160,6 +8161,7 @@ public class MessagesController extends BaseController implements NotificationCe
             getMessagesStorage().deleteDialog(did, onlyHistory);
             TLRPC.Dialog dialog = dialogs_dict.get(did);
             if (onlyHistory == 0 || onlyHistory == 3) {
+                ChatLock.onDialogDeleted(currentAccount, did);
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogDeleted, did, 0);
                 getNotificationsController().deleteNotificationChannel(did, 0);
                 JoinCallAlert.processDeletedChat(currentAccount, did);
@@ -20148,6 +20150,11 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         TLRPC.TL_dialog dialog = (TLRPC.TL_dialog) dialogs_dict.get(dialogId);
         if (lastMessage.messageOwner.action instanceof TLRPC.TL_messageActionChatMigrateTo) {
+            long migratedTo = ((TLRPC.TL_messageActionChatMigrateTo) lastMessage.messageOwner.action).channel_id;
+            if (migratedTo != 0) {
+                // Chat Lock: a locked group stays locked as the supergroup it became.
+                ChatLock.onDialogMigrated(currentAccount, dialogId, -migratedTo);
+            }
             if (dialog != null) {
                 allDialogs.remove(dialog);
                 dialogsServerOnly.remove(dialog);

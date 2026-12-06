@@ -323,6 +323,14 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         listView.setItemAnimator(null);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         listView.setAdapter(listAdapter);
+        // Chat Lock: a long press on Passcode Lock opens Chat Lock (its own PIN, separate from the passcode).
+        listView.setOnItemLongClickListener((view, position) -> {
+            if (position == passcodeRow) {
+                org.telegram.ui.ChatLock.ChatLockSettingsActivity.open(this);
+                return true;
+            }
+            return false;
+        });
         listView.setOnItemClickListener((view, position) -> {
             if (!view.isEnabled()) {
                 return;

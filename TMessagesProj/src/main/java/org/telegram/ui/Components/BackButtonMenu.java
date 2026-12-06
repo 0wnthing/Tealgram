@@ -52,6 +52,17 @@ public class BackButtonMenu {
         int filterId;
     }
 
+    /** Whether {@link #show} would show anything: the chats the back button can go back to. */
+    public static boolean hasHistory(BaseFragment thisFragment, long currentDialogId, long topicId) {
+        if (thisFragment == null || thisFragment.getParentLayout() == null) {
+            return false;
+        }
+        if (topicId != 0 && !ChatObject.isMonoForum(thisFragment.getCurrentAccount(), currentDialogId)) {
+            return !getStackedHistoryForTopic(thisFragment, currentDialogId, topicId).isEmpty();
+        }
+        return !getStackedHistoryDialogs(thisFragment, currentDialogId).isEmpty();
+    }
+
     public static ActionBarPopupWindow show(BaseFragment thisFragment, View backButton, long currentDialogId, long topicId, Theme.ResourcesProvider resourcesProvider) {
         if (thisFragment == null) {
             return null;

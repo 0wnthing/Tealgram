@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ChatActivity;
 
 import java.util.ArrayList;
@@ -237,7 +238,15 @@ public class HashtagSearchController {
             if (res instanceof TLRPC.messages_Messages) {
                 TLRPC.messages_Messages messages = (TLRPC.messages_Messages) res;
                 ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                int chatLockSkipped = 0;
                 for (TLRPC.Message msg : messages.messages) {
+                    long did = MessageObject.getDialogId(msg);
+                    // Chat Lock: no hits from locked chats in hashtag or "my messages" search. A search inside one
+                    // chat (a hashtag in it) shows them only while that chat is unlocked.
+                    if (request instanceof TLRPC.TL_messages_search ? ChatLock.needsUnlock(currentAccount, did) : ChatLock.isLocked(currentAccount, did)) {
+                        chatLockSkipped++;
+                        continue;
+                    }
                     MessageObject obj = new MessageObject(currentAccount, msg, null, null, null, null, null, true, true, 0, false, false, false, searchType);
                     if (obj.hasValidGroupId()) {
                         obj.isPrimaryGroupMessage = true;
@@ -246,6 +255,7 @@ public class HashtagSearchController {
                     messageObjects.add(obj);
                 }
 
+                final int skipped = chatLockSkipped;
                 AndroidUtilities.runOnUIThread(() -> {
                     if (reqId[0] == search.reqId) {
                         search.reqId = -1;
@@ -278,7 +288,7 @@ public class HashtagSearchController {
                     MessagesController.getInstance(currentAccount).putChats(messages.chats, false);
 
                     search.endReached = messages.messages.size() < limit;
-                    search.count = Math.max(messages.count, messages.messages.size());
+                    search.count = Math.max(0, Math.max(messages.count, messages.messages.size()) - skipped);
 
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messagesDidLoad, 0L, messageObjects.size(), messageObjects, false, 0, 0, 0, 0, 2, true, guid, loadIndex, 0, 0, ChatActivity.MODE_SEARCH);
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.hashtagSearchUpdated, guid, search.count, search.endReached, search.getMask(), search.selectedIndex, 0);

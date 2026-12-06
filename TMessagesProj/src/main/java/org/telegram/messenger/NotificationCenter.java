@@ -391,6 +391,7 @@ public class NotificationCenter {
     public static final int communityPendingRequestsUpdate = totalEvents++;
     public static final int communitySwitchedCollapsed = totalEvents++;
     public static final int aiChatStyleUpdated = totalEvents++; // [AI-ALWAYS] args: dialogId
+    public static final int chatLockChanged = totalEvents++; // global: Chat Lock's PIN, locked chats or open state changed
 
     public static boolean alreadyLogged;
 
