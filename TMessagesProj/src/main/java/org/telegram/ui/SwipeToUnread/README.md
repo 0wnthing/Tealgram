@@ -8,6 +8,8 @@ avatars, then tap to open it, with no trip back to the chat list.
 - **Let go** and the panel stays. **Swipe the card** left or right (it follows the finger, the next chat's card comes in
   beside it), or **drag the row** of avatars: the avatar passing the centre becomes the preview. Tap an avatar to jump
   to it.
+- **Scroll the card** up and down to read the chat, as in the chat list's long-press preview; the arrow to jump back
+  down appears as you scroll up. Nothing is marked as read until you open the chat.
 - **Tap the card** (or the selected avatar): the card grows and the chat opens in place of the one you were in.
 - The first item of the row, **All unread**, turns the card into a list of every unread chat; tap one to open it.
 - **Pull back** below the threshold before letting go, **tap outside** the card, or press **Back**: nothing happens.
@@ -85,6 +87,13 @@ nothing**: messages are marked as read only by a resumed chat that is not in pre
 and the reactions and poll votes already there only after an open animation, which a preview never has. (A reaction
 that arrives while its message is on the card is marked as seen, as in the chat list's preview.) It can't open screens or dialogs, and if its chat goes away
 (deleted, left, blocked) the panel closes instead of the chat under it.
+
+Its list scrolls under the finger and its page-down arrow works, but the panel keeps every other press from it: a tap
+opens the chat, a long press does nothing, and a sideways drag swipes the card. So nothing in a preview is played,
+voted on, opened or reacted to; a tap on its mention or reaction button opens the chat like any other tap (those
+buttons read what they jump to).
+A tap that stops a fling only stops it. A "joined Telegram" chat, which the chat screen otherwise reads as soon as it
+loads, stays unread in any preview until the preview is opened.
 
 Previews are built when nothing moves (finger off, no animation): the selected chat's first, then its neighbours; at
 most three are kept. Until one is ready the card shows the chat's avatar, name and unread count, so swiping never waits.
