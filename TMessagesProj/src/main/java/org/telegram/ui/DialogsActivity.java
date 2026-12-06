@@ -8543,7 +8543,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final long openedDialogId = args.containsKey("user_id") ? args.getLong("user_id") : -args.getLong("chat_id");
         final long chatLockDialogId = ChatLock.needsUnlock(currentAccount, openedDialogId) ? openedDialogId : ChatLock.needsUnlock(currentAccount, dialogId) ? dialogId : 0;
         if (!isCommunityCell && chatLockDialogId != 0) {
-            ChatLockSheet.unlock(getParentActivity(), currentAccount, chatLockDialogId, false, () -> presentFragment(new ChatActivity(args)), null);
+            final Bundle unlockArgs = args; // args is reassigned later in this method, so a lambda can't capture it
+            ChatLockSheet.unlock(getParentActivity(), currentAccount, chatLockDialogId, false, () -> presentFragment(new ChatActivity(unlockArgs)), null);
             return true;
         }
 
