@@ -7238,7 +7238,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         super.onResume();
         WidgetMedia.onAppPaused(false);
         isResumed = true;
-        org.telegram.ui.ChatLock.ChatLock.onAppForegrounded(getActionBarLayout());
+        org.telegram.ui.ChatLock.ChatLock.onAppForegrounded(getLayersActionBarLayout(), getRightActionBarLayout(), getActionBarLayout());
         PipCoordinator.getInstance().onActivityResume(this);
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();

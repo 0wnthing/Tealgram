@@ -48,6 +48,7 @@ public class ChatLockSheet extends BottomSheet {
     private final ChatLockPinView pinView;
     private Runnable onSuccess;
     private Runnable onCancel;
+    private Runnable reopen;
     private boolean succeeded;
     private boolean biometricShown;
     /** MODE_CREATE: the first entry, waiting for the repeat. */
@@ -150,6 +151,27 @@ public class ChatLockSheet extends BottomSheet {
         if (showing != null) {
             showing.dismiss();
         }
+    }
+
+    /**
+     * Closes the popup on screen without its success or cancel, and returns what asks for it again (the open it was
+     * for), or null.
+     */
+    public static Runnable interruptCurrent() {
+        ChatLockSheet sheet = showing;
+        if (sheet == null || !sheet.isShowing()) {
+            return null;
+        }
+        Runnable reopen = sheet.reopen;
+        sheet.onSuccess = null;
+        sheet.onCancel = null;
+        sheet.dismiss();
+        return reopen;
+    }
+
+    /** What to run if this popup is interrupted: the open it is asking for, which asks again. */
+    public void setReopen(Runnable reopen) {
+        this.reopen = reopen;
     }
 
     private void present() {

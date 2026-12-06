@@ -190,13 +190,13 @@ public final class ChatLock {
      * The activity resumed (onResume: an activity result is delivered just before it). Open chats whose Auto-lock ran
      * out are covered by the gate. Without a background before it (a permission dialog's pause) it does nothing.
      */
-    public static void onAppForegrounded(org.telegram.ui.ActionBar.INavigationLayout layout) {
+    public static void onAppForegrounded(org.telegram.ui.ActionBar.INavigationLayout... layouts) {
         boolean fromResult = returningFromActivityResult;
         returningFromActivityResult = false;
         List<long[]> lockedNow = state().appForegrounded(fromResult);
         if (!lockedNow.isEmpty()) {
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.chatLockChanged);
-            ChatLockGate.onChatsLockedWhileAway(layout);
+            ChatLockGate.onChatsLockedWhileAway(layouts);
         }
     }
 

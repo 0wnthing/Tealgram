@@ -2072,11 +2072,14 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         boolean preview = params.preview;
         ActionBarPopupWindow.ActionBarPopupWindowLayout menu = params.menuView;
 
-        // Chat Lock: a locked chat is not created before its PIN; the same call runs again after it.
-        if (fragment != null && ChatLockGate.blockPresent(fragment, parentActivity, () -> presentFragment(chatLockRetryParams(params)))) {
+        if (fragment == null || checkTransitionAnimation() || delegate != null && check && !delegate.needPresentFragment(this, params)) {
             return false;
         }
-        if (fragment == null || checkTransitionAnimation() || delegate != null && check && !delegate.needPresentFragment(this, params) || !fragment.onFragmentCreate()) {
+        // Chat Lock: a locked chat is not created before its PIN; the same call runs again after it.
+        if (ChatLockGate.blockPresent(fragment, parentActivity, () -> presentFragment(chatLockRetryParams(params)))) {
+            return false;
+        }
+        if (!fragment.onFragmentCreate()) {
             return false;
         }
         ChatLockGate.attach(fragment);
@@ -2480,11 +2483,14 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     @Override
     public boolean addFragmentToStack(BaseFragment fragment, int position) {
         // Chat Lock: as in presentFragment. A screen added under others is added after the PIN, at the same place.
+        if (delegate != null && !delegate.needAddFragmentToStack(fragment, this)) {
+            return false;
+        }
         final int chatLockPosition = position;
         if (ChatLockGate.blockPresent(fragment, parentActivity, () -> addFragmentToStack(fragment, chatLockPosition))) {
             return false;
         }
-        if (delegate != null && !delegate.needAddFragmentToStack(fragment, this) || !fragment.onFragmentCreate()) {
+        if (!fragment.onFragmentCreate()) {
             return false;
         }
         if (fragmentsStack.contains(fragment)) {

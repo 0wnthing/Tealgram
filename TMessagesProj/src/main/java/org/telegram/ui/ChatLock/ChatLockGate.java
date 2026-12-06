@@ -6,14 +6,22 @@ import android.os.Bundle;
 import android.view.View;
 
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
+import org.telegram.ui.Components.MediaActivity;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.BubbleActivity;
+import org.telegram.ui.CalendarActivity;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.ProfileActivity2;
+import org.telegram.ui.SecretMediaViewer;
+import org.telegram.ui.Stories.StoryViewer;
 import org.telegram.ui.TopicsFragment;
 
 import java.util.ArrayList;
@@ -101,6 +109,61 @@ public final class ChatLockGate {
                 long chatId = args.getLong("chat_id", 0);
                 return chatId != 0 ? -chatId : 0;
             }
+            if (fragment instanceof ProfileActivity2) {
+                if (args.containsKey("dialog_id")) {
+                    return args.getLong("dialog_id");
+                }
+                if (args.containsKey("chat_id")) {
+                    return -args.getLong("chat_id");
+                }
+                // No id is the own profile, which is not Saved Messages.
+                return args.getLong("user_id", 0);
+            }
+            if (fragment instanceof MediaActivity || fragment instanceof CalendarActivity) {
+                // A chat's shared media and its calendar of messages.
+                return args.getLong("dialog_id", 0);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        return 0;
+    }
+
+    /**
+     * The locked chat that has to be unlocked before this screen is shown, or 0. Usually the screen's own chat; for
+     * the comments of a channel post (a discussion group's thread), also the channel, whose post heads the thread.
+     */
+    static long lockedDialogFor(BaseFragment fragment) {
+        if (fragment == null) {
+            return 0;
+        }
+        int account = fragment.getCurrentAccount();
+        long dialogId = dialogOf(fragment);
+        if (dialogId != 0 && ChatLock.needsUnlock(account, dialogId)) {
+            return dialogId;
+        }
+        if (fragment instanceof ChatActivity) {
+            long channel = commentsChannelOf((ChatActivity) fragment);
+            if (channel != 0 && channel != dialogId && ChatLock.needsUnlock(account, channel)) {
+                return channel;
+            }
+        }
+        return 0;
+    }
+
+    private static long commentsChannelOf(ChatActivity chat) {
+        try {
+            MessageObject thread = chat.getThreadMessage();
+            if (thread == null || thread.messageOwner == null || thread.messageOwner.fwd_from == null) {
+                return 0;
+            }
+            TLRPC.MessageFwdHeader fwd = thread.messageOwner.fwd_from;
+            if (fwd.saved_from_peer != null) {
+                return DialogObject.getPeerDialogId(fwd.saved_from_peer);
+            }
+            if (fwd.from_id instanceof TLRPC.TL_peerChannel) {
+                return DialogObject.getPeerDialogId(fwd.from_id);
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -108,8 +171,7 @@ public final class ChatLockGate {
     }
 
     private static boolean needsUnlock(BaseFragment fragment) {
-        long dialogId = dialogOf(fragment);
-        return dialogId != 0 && ChatLock.needsUnlock(fragment.getCurrentAccount(), dialogId);
+        return lockedDialogFor(fragment) != 0;
     }
 
     // ------------------------------------------------------------------ opening
@@ -119,7 +181,11 @@ public final class ChatLockGate {
      * popup is up and {@code retry} runs after the PIN.
      */
     public static boolean blockPresent(BaseFragment fragment, Activity activity, Runnable retry) {
-        if (fragment == null || !ChatLock.state().hasAnyLocked() || !needsUnlock(fragment)) {
+        if (fragment == null || !ChatLock.state().hasAnyLocked()) {
+            return false;
+        }
+        long locked = lockedDialogFor(fragment);
+        if (locked == 0) {
             return false;
         }
         if (ChatLockSheet.isAnyShowing()) {
@@ -130,7 +196,11 @@ public final class ChatLockGate {
         if (context == null) {
             return true;
         }
-        ChatLockSheet.unlock(context, fragment.getCurrentAccount(), dialogOf(fragment), false, retry, null);
+        ChatLockSheet sheet = ChatLockSheet.unlock(context, fragment.getCurrentAccount(), locked, false, retry, null);
+        if (sheet != null) {
+            // If Telegram's return covers a chat while this is up, this open is asked again afterwards.
+            sheet.setReopen(retry);
+        }
         return true;
     }
 
@@ -174,7 +244,7 @@ public final class ChatLockGate {
         if (context == null) {
             return true;
         }
-        ChatLockSheet.unlock(context, below.getCurrentAccount(), dialogOf(below), false, () -> {
+        ChatLockSheet.unlock(context, below.getCurrentAccount(), lockedDialogFor(below), false, () -> {
             if (stillOnTop(layout, top, below)) {
                 proceed.run();
             }
@@ -215,62 +285,117 @@ public final class ChatLockGate {
 
     // ------------------------------------------------------------------ Telegram came back
 
-    /** Chats locked while Telegram was away; the one on screen is hidden and asks. */
-    static void onChatsLockedWhileAway(INavigationLayout layout) {
-        try {
-            if (layout == null) {
-                return;
+    /**
+     * Chats locked while Telegram was away. In each layout, the screen on top is judged by the topmost screen that
+     * shows a chat (screens that show none, like statistics or the admin log, take the chat under them): if that chat
+     * is locked, the top screen is hidden and the popup covers it. Cancelling closes the screens down through the
+     * locked chat. One layout at a time (tablets have three).
+     */
+    static void onChatsLockedWhileAway(INavigationLayout... layouts) {
+        final ArrayList<INavigationLayout> pending = new ArrayList<>();
+        for (INavigationLayout l : layouts) {
+            if (l != null && !pending.contains(l)) {
+                pending.add(l);
             }
-            List<BaseFragment> stack = layout.getFragmentStack();
-            if (stack.isEmpty()) {
-                return;
-            }
-            final BaseFragment top = stack.get(stack.size() - 1);
-            if (!needsUnlock(top)) {
-                return;
-            }
-            ChatLockSheet.dismissCurrent();
-            final View view = top.getFragmentView();
-            if (view != null) {
-                view.setVisibility(View.INVISIBLE);
-            }
-            Activity activity = top.getParentActivity();
-            ChatLockSheet.unlock(activity != null ? activity : LaunchActivity.instance, top.getCurrentAccount(), dialogOf(top), true, () -> {
-                if (view != null) {
-                    view.setVisibility(View.VISIBLE);
+        }
+        // A popup that was asking to open a chat (a tapped notification) is asked again after the cover.
+        final Runnable interrupted = ChatLockSheet.interruptCurrent();
+        closeOverlays();
+        coverNext(pending, interrupted);
+    }
+
+    private static void coverNext(ArrayList<INavigationLayout> pending, Runnable afterAll) {
+        while (!pending.isEmpty()) {
+            final INavigationLayout layout = pending.remove(0);
+            try {
+                List<BaseFragment> stack = layout.getFragmentStack();
+                if (stack.isEmpty()) {
+                    continue;
                 }
-            }, () -> closeLockedFromTop(layout, top, view));
-        } catch (Exception e) {
-            FileLog.e(e);
+                final int lockedIndex = decidingIndex(stack);
+                if (lockedIndex < 0) {
+                    continue;
+                }
+                final BaseFragment locked = stack.get(lockedIndex);
+                final BaseFragment top = stack.get(stack.size() - 1);
+                final View view = top.getFragmentView();
+                if (view != null) {
+                    view.setVisibility(View.INVISIBLE);
+                }
+                Activity activity = top.getParentActivity();
+                Runnable next = () -> coverNext(pending, afterAll);
+                ChatLockSheet.unlock(activity != null ? activity : LaunchActivity.instance, locked.getCurrentAccount(), lockedDialogFor(locked), true, () -> {
+                    if (view != null) {
+                        view.setVisibility(View.VISIBLE);
+                    }
+                    next.run();
+                }, () -> {
+                    closeDownThrough(layout, top, locked, view);
+                    next.run();
+                });
+                return;
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+        if (afterAll != null) {
+            afterAll.run();
         }
     }
 
-    private static void closeLockedFromTop(INavigationLayout layout, BaseFragment top, View view) {
+    /** The topmost screen that shows a chat, if that chat needs its PIN; -1 otherwise. */
+    private static int decidingIndex(List<BaseFragment> stack) {
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            BaseFragment f = stack.get(i);
+            if (dialogOf(f) == 0 && !(f instanceof ChatActivity && commentsChannelOf((ChatActivity) f) != 0)) {
+                continue;
+            }
+            return needsUnlock(f) ? i : -1;
+        }
+        return -1;
+    }
+
+    /** Cancel: the screens from the top down through the locked chat (and its own screens right under it) go. */
+    private static void closeDownThrough(INavigationLayout layout, BaseFragment top, BaseFragment locked, View view) {
         List<BaseFragment> stack = new ArrayList<>(layout.getFragmentStack());
-        if (stack.isEmpty() || stack.get(stack.size() - 1) != top) {
+        int lockedIndex = stack.indexOf(locked);
+        if (stack.isEmpty() || stack.get(stack.size() - 1) != top || lockedIndex < 0) {
             if (view != null) {
                 view.setVisibility(View.VISIBLE);
             }
             return;
         }
-        // The locked screens right under the top one go silently, then the top one closes.
-        for (int i = stack.size() - 2; i >= 1; i--) {
-            BaseFragment f = stack.get(i);
-            if (!needsUnlock(f)) {
-                break;
-            }
-            layout.removeFragmentFromStack(f, true);
+        int from = lockedIndex;
+        while (from - 1 >= 1 && needsUnlock(stack.get(from - 1))) {
+            from--;
         }
-        if (layout.getFragmentStack().size() > 1) {
-            top.finishFragment(false);
-        } else {
-            // Nothing to go back to (a bubble): the window closes.
+        if (from == 0) {
+            // Nothing would be left (a bubble): the window closes.
             Activity activity = top.getParentActivity();
             if (activity instanceof BubbleActivity) {
                 activity.finish();
-            } else {
-                top.finishFragment(false);
+                return;
             }
+            from = 1;
+        }
+        for (int i = stack.size() - 2; i >= from; i--) {
+            layout.removeFragmentFromStack(stack.get(i), true);
+        }
+        top.finishFragment(false);
+    }
+
+    /** Viewers drawn over the activity (photos, secret media, stories) would show over the cover. */
+    private static void closeOverlays() {
+        try {
+            if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+                PhotoViewer.getInstance().closePhoto(false, true);
+            }
+            if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
+                SecretMediaViewer.getInstance().closePhoto(false, false);
+            }
+            StoryViewer.closeGlobalInstances();
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 
@@ -286,6 +411,20 @@ public final class ChatLockGate {
             return false;
         }
         ChatLock.lockNow(chat.getCurrentAccount(), dialogId);
+        // The chat's own screens right under it (its profile, opened before the chat) go quietly, so Back does not
+        // land on them and ask for the PIN that was just put on.
+        INavigationLayout layout = chat.getParentLayout();
+        if (layout != null) {
+            List<BaseFragment> stack = new ArrayList<>(layout.getFragmentStack());
+            int index = stack.indexOf(chat);
+            for (int i = index - 1; i >= 1; i--) {
+                BaseFragment f = stack.get(i);
+                if (dialogOf(f) != dialogId || f.getCurrentAccount() != chat.getCurrentAccount()) {
+                    break;
+                }
+                layout.removeFragmentFromStack(f, true);
+            }
+        }
         try {
             chat.getFragmentView().performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         } catch (Exception ignore) {
@@ -296,7 +435,10 @@ public final class ChatLockGate {
 
     // ------------------------------------------------------------------ recent apps
 
-    /** BaseFragment.onResume: a locked chat on screen keeps its content out of the recent apps preview (Android 13+). */
+    /**
+     * BaseFragment.onResume: while a locked chat is anywhere in the stack, the recent apps preview shows no content
+     * (Android 13+; screenshots stay allowed, and older Android has no such switch).
+     */
     public static void onFragmentResumed(BaseFragment fragment) {
         if (Build.VERSION.SDK_INT < 33 || fragment == null) {
             return;
@@ -305,8 +447,18 @@ public final class ChatLockGate {
         if (activity == null) {
             return;
         }
-        long dialogId = dialogOf(fragment);
-        boolean hide = dialogId != 0 && ChatLock.isLocked(fragment.getCurrentAccount(), dialogId);
+        boolean hide = false;
+        INavigationLayout layout = fragment.getParentLayout();
+        List<BaseFragment> stack = layout != null ? layout.getFragmentStack() : null;
+        if (stack != null && ChatLock.state().hasAnyLocked()) {
+            for (BaseFragment f : stack) {
+                long dialogId = dialogOf(f);
+                if (dialogId != 0 && ChatLock.isLocked(f.getCurrentAccount(), dialogId)) {
+                    hide = true;
+                    break;
+                }
+            }
+        }
         try {
             activity.setRecentsScreenshotEnabled(!hide);
         } catch (Throwable e) {
