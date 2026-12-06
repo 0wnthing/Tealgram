@@ -8,10 +8,13 @@ import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.web.HttpGetFileTask;
 import org.telegram.ui.web.HttpGetTask;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -227,7 +230,9 @@ public class BetaUpdaterController {
 
     private boolean downloading;
     private float downloadingProgress;
-    private HttpGetFileTask downloadingTask;
+    // one flag per download: a cancelled download stops even if a new one has started
+    private java.util.concurrent.atomic.AtomicBoolean downloadCancelled;
+    private Thread downloadingThread;
     public void downloadUpdate() {
         downloadUpdate(false);
     }
@@ -240,46 +245,185 @@ public class BetaUpdaterController {
 
         if (TextUtils.isEmpty(fileUrl)) {
             if (!triedGettingFileUrl) {
+                downloading = false;
                 checkForUpdate(true, () -> downloadUpdate(true));
             } else {
                 downloading = false;
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
             }
             return;
         }
 
-        downloadingTask = new HttpGetFileTask(
-            downloadedFile -> AndroidUtilities.runOnUIThread(() -> {
-                if (downloadedFile != null) {
-                    if (!TextUtils.isEmpty(path)) {
-                        final File file = new File(path);
-                        try {
-                            file.delete();
-                        } catch (Exception e) {
-                            FileLog.e(e);
-                        }
-                    }
-                    path = downloadedFile.getAbsolutePath();
+        // Unlike Telegram's HttpGetFileTask (which retries only on ProtocolException and
+        // starts over from 0% on any other network error), this keeps the partial file
+        // and resumes it with a Range request: across retries, across a cancel, and
+        // across an app restart.
+        final String url = fileUrl;
+        final int code = versionCode;
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Thread previous = downloadingThread;
+        downloadCancelled = cancelled;
+        final Thread thread = new Thread(() -> {
+            if (previous != null) {
+                // a cancelled download may still be closing the same part file
+                try {
+                    previous.join();
+                } catch (InterruptedException ignore) {}
+            }
+            final File file = runDownload(url, getPartFile(code), cancelled);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (downloadCancelled != cancelled) return; // cancelled, or replaced by a newer download
+                downloadingThread = null;
+                downloadCancelled = null;
+                downloading = false;
+                if (file != null && code == versionCode) {
+                    path = file.getAbsolutePath();
                     save();
                     downloadingProgress = 1.0f;
-                    downloading = false;
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
-                } else {
-                    downloading = false;
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
                 }
-            }),
-            progress -> {
-                downloadingProgress = progress;
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateLoading);
-            }
-        ).setOverrideExtension("apk");
-        downloadingTask.execute(fileUrl);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
+            });
+        }, "UpdateDownload");
+        downloadingThread = thread;
+        thread.start();
     }
+
+    private static final int MAX_ATTEMPTS = 30;
+
+    // Runs on the download thread. Returns the finished apk, or null when cancelled or failed.
+    private File runDownload(String urlString, File part, java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        long total = -1;
+        long lastProgressPost = 0;
+        int failures = 0;
+        while (!cancelled.get()) {
+            HttpURLConnection connection = null;
+            try {
+                long offset = part.exists() ? part.length() : 0;
+                connection = (HttpURLConnection) new URL(urlString).openConnection();
+                connection.setConnectTimeout(30_000);
+                connection.setReadTimeout(30_000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("Accept", "application/octet-stream");
+                // the gzip that HttpURLConnection asks for by default breaks byte offsets
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (offset > 0) {
+                    connection.setRequestProperty("Range", "bytes=" + offset + "-");
+                }
+                final int status = connection.getResponseCode();
+                if (status == 416 && offset > 0) {
+                    // range starts at or past the end: the part file is either complete or broken
+                    if (total > 0 && offset == total) {
+                        return finishDownload(part);
+                    }
+                    part.delete();
+                    continue;
+                }
+                final boolean append;
+                if (status == 206) {
+                    append = true;
+                    total = parseTotal(connection.getHeaderField("Content-Range"), offset + contentLength(connection));
+                } else if (status == 200) {
+                    append = false;
+                    offset = 0;
+                    total = contentLength(connection);
+                } else {
+                    throw new java.io.IOException("HTTP " + status);
+                }
+
+                try (InputStream in = connection.getInputStream();
+                     FileOutputStream out = new FileOutputStream(part, append)) {
+                    final byte[] buffer = new byte[64 * 1024];
+                    long downloaded = offset;
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        if (cancelled.get()) return null;
+                        out.write(buffer, 0, read);
+                        downloaded += read;
+                        failures = 0;
+                        final long now = System.currentTimeMillis();
+                        if (total > 0 && now - lastProgressPost > 150) {
+                            lastProgressPost = now;
+                            final float progress = Utilities.clamp01((float) downloaded / total);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (downloadCancelled != cancelled) return;
+                                downloadingProgress = progress;
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateLoading);
+                            });
+                        }
+                    }
+                }
+                if (total > 0 && part.length() < total) {
+                    throw new java.io.IOException("connection closed at " + part.length() + " of " + total);
+                }
+                return finishDownload(part);
+            } catch (Exception e) {
+                FileLog.e(e);
+                if (cancelled.get()) return null;
+                if (++failures >= MAX_ATTEMPTS) return null;
+                try {
+                    Thread.sleep(Math.min(30_000, 1000L * failures * failures));
+                } catch (InterruptedException ignore) {
+                    return null;
+                }
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private File finishDownload(File part) {
+        final File apk = new File(part.getParentFile(), part.getName().replace(".part", ""));
+        apk.delete();
+        return part.renameTo(apk) ? apk : null;
+    }
+
+    private static long contentLength(HttpURLConnection connection) {
+        final String header = connection.getHeaderField("Content-Length");
+        try {
+            return header == null ? -1 : Long.parseLong(header.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    // "bytes 100-199/1000" -> 1000
+    private static long parseTotal(String contentRange, long fallback) {
+        if (contentRange != null) {
+            final int slash = contentRange.lastIndexOf('/');
+            if (slash >= 0) {
+                try {
+                    return Long.parseLong(contentRange.substring(slash + 1).trim());
+                } catch (NumberFormatException ignore) {}
+            }
+        }
+        return fallback;
+    }
+
+    private static File getUpdatesDir() {
+        final File dir = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "app_updates"); // shareable through the app's FileProvider, like Telegram's own downloads
+        dir.mkdirs();
+        return dir;
+    }
+
+    // One partial file per version; partials of other versions are removed.
+    private static File getPartFile(int versionCode) {
+        final File dir = getUpdatesDir();
+        final String name = "update_" + versionCode + ".apk.part";
+        final File[] old = dir.listFiles();
+        if (old != null) {
+            for (File f : old) {
+                if (!f.getName().equals(name) && f.getName().endsWith(".part")) f.delete();
+            }
+        }
+        return new File(dir, name);
+    }
+
     public void cancelDownloadingUpdate() {
         if (!downloading) return;
-        if (downloadingTask != null) {
-            downloadingTask.cancel(false);
-        }
+        // the partial file is kept, so the next tap resumes where this one stopped
+        if (downloadCancelled != null) downloadCancelled.set(true);
+        downloadCancelled = null;
         downloading = false;
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.appUpdateAvailable);
     }
