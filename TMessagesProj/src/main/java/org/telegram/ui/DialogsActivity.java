@@ -93,6 +93,8 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import org.telegram.ui.ChatLock.ChatLock;
+import org.telegram.ui.ChatLock.ChatLockSheet;
 import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager.widget.ViewPager;
@@ -8534,6 +8536,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (message_id != 0) {
             args.putInt("message_id", message_id);
+        }
+
+        // Chat Lock: no preview of a locked chat. The PIN is asked here, before the blur and the menu are set up
+        // (a refused preview would leave them over the list), and the chat then opens normally.
+        final long openedDialogId = args.containsKey("user_id") ? args.getLong("user_id") : -args.getLong("chat_id");
+        final long chatLockDialogId = ChatLock.needsUnlock(currentAccount, openedDialogId) ? openedDialogId : ChatLock.needsUnlock(currentAccount, dialogId) ? dialogId : 0;
+        if (!isCommunityCell && chatLockDialogId != 0) {
+            ChatLockSheet.unlock(getParentActivity(), currentAccount, chatLockDialogId, false, () -> presentFragment(new ChatActivity(args)), null);
+            return true;
         }
 
         final ArrayList<Long> dialogIdArray = new ArrayList<>();
