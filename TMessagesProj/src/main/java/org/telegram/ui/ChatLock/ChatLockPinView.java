@@ -265,8 +265,13 @@ public class ChatLockPinView extends LinearLayout {
     }
 
     public void setSwitchText(CharSequence text) {
+        boolean appearing = text != null && switchView.getVisibility() != VISIBLE;
         switchView.setText(text);
         switchView.setVisibility(text == null ? GONE : VISIBLE);
+        if (appearing) {
+            switchView.setAlpha(0f);
+            switchView.animate().alpha(1f).setDuration(220).start();
+        }
     }
 
     public void setInputEnabled(boolean enabled) {

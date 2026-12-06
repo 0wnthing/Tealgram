@@ -182,6 +182,17 @@ public class ChatLockStateTest {
         assertTrue(reload().getLocked(ACC).isEmpty());
     }
 
+    @Test
+    public void logoutOfTheLastAccountWithLockedChatsClearsThePin() {
+        withPinAndLockedChat();
+        state.setLocked(ACC + 1, GROUP, true);
+        state.removeAccount(ACC);
+        assertTrue(state.hasPin());
+        state.removeAccount(ACC + 1);
+        assertFalse(state.hasPin());
+        assertFalse(reload().hasPin());
+    }
+
     // ------------------------------------------------------------------ previews and a chat's own settings
 
     @Test

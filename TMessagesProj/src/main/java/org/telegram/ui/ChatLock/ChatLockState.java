@@ -675,6 +675,11 @@ public final class ChatLockState {
                 it.remove();
             }
         }
+        // Logging out is the way back for a forgotten PIN on an account with no cloud password: once no account has
+        // a locked chat, the PIN guards nothing and goes too.
+        if (pinHash != null && !hasAnyLocked()) {
+            turnOff();
+        }
     }
 
     // ------------------------------------------------------------------ helpers

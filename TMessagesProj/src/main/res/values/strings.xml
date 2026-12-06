@@ -12215,6 +12215,11 @@
     <string name="ChatLockTurnOffTitle">Turn Off Chat Lock?</string>
     <string name="ChatLockTurnOffText">Deletes your chat PIN and unlocks all chats.</string>
     <string name="ChatLockTurnOffConfirm">Turn Off</string>
+    <string name="ChatLockForgotPin">Forgot PIN?</string>
+    <string name="ChatLockForgotPassword">Forgot password?</string>
+    <string name="ChatLockForgotTitle">Reset Chat PIN</string>
+    <string name="ChatLockForgotText">Enter your Telegram cloud password instead.</string>
+    <string name="ChatLockForgotNoCloud">This account has no cloud password. To start over, log out of the accounts with locked chats.</string>
     <string name="ChatLockPinSet">Chat PIN set</string>
     <string name="ChatLockChatInfo">Asks for your chat PIN to open this chat.</string>
 </resources>

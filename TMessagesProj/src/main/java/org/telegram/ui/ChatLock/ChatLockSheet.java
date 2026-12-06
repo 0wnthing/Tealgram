@@ -45,7 +45,13 @@ public class ChatLockSheet extends BottomSheet {
     private static ChatLockSheet showing;
 
     private final int mode;
+    private final boolean cover;
+    private final Context context;
     private final ChatLockPinView pinView;
+    /** Whose cloud password "Forgot PIN?" asks for. */
+    private int account = UserConfig.selectedAccount;
+    /** What a reset through the cloud password leads to; null: a new PIN, then what the right PIN would have done. */
+    private Runnable onCloudVerified;
     private Runnable onSuccess;
     private Runnable onCancel;
     private Runnable reopen;
@@ -60,6 +66,8 @@ public class ChatLockSheet extends BottomSheet {
     private ChatLockSheet(Context context, int mode, boolean cover, Theme.ResourcesProvider resourcesProvider) {
         super(context, true, resourcesProvider);
         this.mode = mode;
+        this.cover = cover;
+        this.context = context;
         fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
         if (cover) {
             setDimBehindAlpha(255);
@@ -91,6 +99,7 @@ public class ChatLockSheet extends BottomSheet {
             return null;
         }
         ChatLockSheet sheet = new ChatLockSheet(context, MODE_UNLOCK, cover, null);
+        sheet.account = account;
         String name = dialogName(account, dialogId);
         sheet.pinView.setTitle(name.isEmpty() ? LocaleController.getString(R.string.ChatLock) : LocaleController.formatString(R.string.ChatLockUnlockNamed, name));
         sheet.setupVerify(() -> {
@@ -105,6 +114,14 @@ public class ChatLockSheet extends BottomSheet {
 
     /** Asks for the current chat PIN. Without a PIN there is nothing to ask: {@code onOk} runs at once. */
     public static ChatLockSheet verify(Context context, Runnable onOk, Runnable onCancel) {
+        return verify(context, onOk, onCancel, null);
+    }
+
+    /**
+     * As {@link #verify(Context, Runnable, Runnable)}; {@code onCloudVerified}, when given, runs instead of
+     * "new PIN, then {@code onOk}" after a reset through the cloud password (Turn Off needs no new PIN first).
+     */
+    public static ChatLockSheet verify(Context context, Runnable onOk, Runnable onCancel, Runnable onCloudVerified) {
         if (!ChatLock.hasPin()) {
             if (onOk != null) {
                 onOk.run();
@@ -112,6 +129,7 @@ public class ChatLockSheet extends BottomSheet {
             return null;
         }
         ChatLockSheet sheet = new ChatLockSheet(context, MODE_VERIFY, false, null);
+        sheet.onCloudVerified = onCloudVerified;
         sheet.pinView.setTitle(LocaleController.getString(R.string.ChatLock));
         sheet.setupVerify(onOk, onCancel);
         sheet.present();
@@ -120,7 +138,11 @@ public class ChatLockSheet extends BottomSheet {
 
     /** Creates the chat PIN (or replaces it; ask {@link #verify} first). */
     public static ChatLockSheet create(Context context, Runnable onCreated, Runnable onCancel) {
-        ChatLockSheet sheet = new ChatLockSheet(context, MODE_CREATE, false, null);
+        return create(context, false, onCreated, onCancel);
+    }
+
+    private static ChatLockSheet create(Context context, boolean cover, Runnable onCreated, Runnable onCancel) {
+        ChatLockSheet sheet = new ChatLockSheet(context, MODE_CREATE, cover, null);
         sheet.onSuccess = onCreated;
         sheet.onCancel = onCancel;
         sheet.pinView.setListener(new ChatLockPinView.Listener() {
@@ -207,6 +229,8 @@ public class ChatLockSheet extends BottomSheet {
                     updateThrottle();
                 } else {
                     pinView.showError(LocaleController.getString(type == ChatLockState.PIN_TYPE_PASSWORD ? R.string.ChatLockWrongPassword : R.string.ChatLockWrong));
+                    // Offered only once a try went wrong, so it does not crowd the popup otherwise.
+                    pinView.setSwitchText(LocaleController.getString(type == ChatLockState.PIN_TYPE_PASSWORD ? R.string.ChatLockForgotPassword : R.string.ChatLockForgotPin));
                     if (ChatLock.state().retryLeftMs() > 0) {
                         AndroidUtilities.runOnUIThread(throttleTick, 900);
                     } else {
@@ -222,9 +246,35 @@ public class ChatLockSheet extends BottomSheet {
 
             @Override
             public void onSwitch() {
+                forgot();
             }
         });
+        if (ChatLock.state().retryLeftMs() > 0) {
+            // Still waiting after earlier wrong tries: the way out is offered at once.
+            pinView.setSwitchText(LocaleController.getString(type == ChatLockState.PIN_TYPE_PASSWORD ? R.string.ChatLockForgotPassword : R.string.ChatLockForgotPin));
+        }
         updateThrottle();
+    }
+
+    /** "Forgot PIN?": the account's cloud password instead; then a new PIN (the locked chats stay) and on as if unlocked. */
+    private void forgot() {
+        AndroidUtilities.hideKeyboard(pinView.getPasswordField());
+        ChatLockCloudReset.start(context, account, () -> {
+            if (!isShowing() || succeeded) {
+                return;
+            }
+            Runnable done = onSuccess;
+            Runnable cancel = onCancel;
+            Runnable again = reopen;
+            Runnable after = onCloudVerified != null ? onCloudVerified : () -> {
+                ChatLockSheet sheet = create(context, cover, done, cancel);
+                sheet.setReopen(again);
+            };
+            succeeded = true;
+            onSuccess = after;
+            onCancel = null;
+            dismiss();
+        });
     }
 
     private void updateThrottle() {

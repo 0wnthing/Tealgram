@@ -25,8 +25,10 @@ Lock single chats behind their own PIN (or password), separate from Telegram's p
 The PIN is stored only as a salted PBKDF2 hash, in the app's private `chat_lock` preferences, with the list of locked
 chats per account (by user id). One PIN for every account; each account has its own locked chats. Logging out of an
 account clears its list. Nothing is backed up (Telegram's backup agent saves only login tokens). Five wrong tries wait
-5 s, then 5 s more each time, up to 30 s, as Telegram's passcode does. There is no "forgot PIN": clearing Telegram's data
-removes it.
+5 s, then 5 s more each time, up to 30 s, as Telegram's passcode does. **Forgot PIN?** shows on the popup after a wrong try: the
+account's Telegram cloud password (two-step verification), checked by the server, stands in for the PIN; then a new
+PIN is set and the locked chats stay. Without a cloud password, logging out of the accounts with locked chats clears
+the PIN (it goes once no account has a locked chat).
 
 | File | What |
 | --- | --- |
@@ -34,6 +36,7 @@ removes it.
 | `ChatLock` | The app's entry point: account slot to user id, storage, refreshes |
 | `ChatLockGate` | Which screen shows which chat, and the hooks in `ActionBarLayout`, `BaseFragment`, `LaunchActivity`, `BubbleActivity`, `RightSlidingDialogContainer` |
 | `ChatLockSheet`, `ChatLockPinView` | The popup and its keypad |
+| `ChatLockCloudReset` | "Forgot PIN?": the cloud password check |
 | `ChatLockSettingsActivity`, `ChatLockChatSettingsActivity` | The two pages |
 
 Built from the idea of the "Protected chats" feature in the owner's earlier Telegram fork, rewritten for this codebase

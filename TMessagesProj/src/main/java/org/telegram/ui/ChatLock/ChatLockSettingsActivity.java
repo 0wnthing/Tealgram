@@ -126,13 +126,16 @@ public class ChatLockSettingsActivity extends UniversalFragment implements Notif
             return;
         }
         switch (item.id) {
-            case ID_CHANGE:
-                ChatLockSheet.verify(getParentActivity(), () -> ChatLockSheet.create(getParentActivity(), () -> {
+            case ID_CHANGE: {
+                Runnable change = () -> ChatLockSheet.create(getParentActivity(), () -> {
                     if (getParentActivity() != null) {
                         BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, getString(R.string.ChatLockPinSet)).show();
                     }
-                }, null), null);
+                }, null);
+                // After "Forgot PIN?" the new PIN is asked once, not twice.
+                ChatLockSheet.verify(getParentActivity(), change, null, change);
                 break;
+            }
             case ID_FINGERPRINT:
                 ChatLock.setFingerprintEnabled(!ChatLock.state().isFingerprintEnabled());
                 break;
@@ -189,11 +192,14 @@ public class ChatLockSettingsActivity extends UniversalFragment implements Notif
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
         builder.setTitle(getString(R.string.ChatLockTurnOffTitle));
         builder.setMessage(getString(R.string.ChatLockTurnOffText));
-        builder.setPositiveButton(getString(R.string.ChatLockTurnOffConfirm), (dialog, which) ->
-                ChatLockSheet.verify(getParentActivity(), () -> {
-                    ChatLock.turnOff();
-                    finishFragment();
-                }, null));
+        builder.setPositiveButton(getString(R.string.ChatLockTurnOffConfirm), (dialog, which) -> {
+            Runnable off = () -> {
+                ChatLock.turnOff();
+                finishFragment();
+            };
+            // After "Forgot PIN?" there is no point in a new PIN first.
+            ChatLockSheet.verify(getParentActivity(), off, null, off);
+        });
         builder.setNegativeButton(getString(R.string.Cancel), null);
         builder.makeRed(DialogInterface.BUTTON_POSITIVE);
         showDialog(builder.create());
