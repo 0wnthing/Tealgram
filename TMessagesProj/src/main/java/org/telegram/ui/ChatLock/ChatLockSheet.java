@@ -141,7 +141,7 @@ public class ChatLockSheet extends BottomSheet {
         return sheet;
     }
 
-    public static boolean isShowing() {
+    public static boolean isAnyShowing() {
         return showing != null && showing.isShowing();
     }
 

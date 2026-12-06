@@ -122,7 +122,7 @@ public final class ChatLockGate {
         if (fragment == null || !ChatLock.state().hasAnyLocked() || !needsUnlock(fragment)) {
             return false;
         }
-        if (ChatLockSheet.isShowing()) {
+        if (ChatLockSheet.isAnyShowing()) {
             // Already asking (a double tap, two routes at once): the second one is dropped.
             return true;
         }
@@ -167,7 +167,7 @@ public final class ChatLockGate {
         if (below == null || !ChatLock.state().hasAnyLocked() || !needsUnlock(below)) {
             return false;
         }
-        if (ChatLockSheet.isShowing()) {
+        if (ChatLockSheet.isAnyShowing()) {
             return true;
         }
         Activity context = activity != null ? activity : LaunchActivity.instance;

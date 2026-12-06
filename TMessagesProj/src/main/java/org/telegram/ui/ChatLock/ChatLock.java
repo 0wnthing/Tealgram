@@ -1,15 +1,21 @@
 package org.telegram.ui.ChatLock;
 
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.ChatsWidgetProvider;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FeedWidgetProvider;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationsController;
+import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 
 import java.util.List;
@@ -233,7 +239,24 @@ public final class ChatLock {
                         MediaDataController.getInstance(a).buildShortcuts();
                     }
                 }
+                refreshWidgets();
             }
         });
+    }
+
+    /** Home-screen chat and feed widgets show message text: they are redrawn when what they may show changes. */
+    private static void refreshWidgets() {
+        try {
+            Context context = ApplicationLoader.applicationContext;
+            AppWidgetManager manager = AppWidgetManager.getInstance(context);
+            for (Class<?> provider : new Class<?>[]{ChatsWidgetProvider.class, FeedWidgetProvider.class}) {
+                int[] ids = manager.getAppWidgetIds(new ComponentName(context, provider));
+                if (ids != null && ids.length > 0) {
+                    manager.notifyAppWidgetViewDataChanged(ids, R.id.list_view);
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 }
