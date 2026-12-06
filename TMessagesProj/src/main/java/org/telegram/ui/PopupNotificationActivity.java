@@ -62,6 +62,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.messenger.MessageObject;
 import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -1193,6 +1194,16 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         }
     }
 
+    /** Chat Lock: a popup would show a locked chat's messages and reply into it. */
+    private void removeChatLocked() {
+        for (int i = popupMessages.size() - 1; i >= 0; i--) {
+            MessageObject m = popupMessages.get(i);
+            if (m != null && ChatLock.isLocked(m.currentAccount, m.getDialogId())) {
+                popupMessages.remove(i);
+            }
+        }
+    }
+
     private void handleIntent(Intent intent) {
         isReply = intent != null && intent.getBooleanExtra("force", false);
         popupMessages.clear();
@@ -1209,6 +1220,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
                 }
             }
         }
+        removeChatLocked();
         KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
         if (km.inKeyguardRestrictedInputMode() || !ApplicationLoader.isScreenOn) {
             getWindow().addFlags(
@@ -1478,6 +1490,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
                         popupMessages.addAll(NotificationsController.getInstance(a).popupMessages);
                     }
                 }
+                removeChatLocked();
                 getNewMessage();
                 if (!popupMessages.isEmpty()) {
                     for (int a = 0; a < 3; a++) {

@@ -49,6 +49,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DialogCell;
@@ -627,6 +628,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                             long did = MessageObject.getDialogId(message);
                             int maxId = MessagesController.getInstance(currentAccount).deletedHistory.get(did);
                             if (maxId != 0 && message.id <= maxId) {
+                                continue;
+                            }
+                            if (ChatLock.isLocked(currentAccount, did)) {
+                                // Chat Lock: a hit would show the message, or at least that the chat has the word.
                                 continue;
                             }
                             MessageObject msg = messageObjects.get(a);

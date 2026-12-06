@@ -92,6 +92,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Adapters.DialogsAdapter;
@@ -1162,6 +1163,15 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         invalidate();
     }
 
+    /** Chat Lock: the chat this row previews (for the archive and community rows, the chat whose message they show). */
+    private boolean isChatLockHidden() {
+        long did = currentDialogId;
+        if ((currentDialogFolderId != 0 || currentDialogCommunityId != 0) && message != null) {
+            did = message.getDialogId();
+        }
+        return did != 0 && ChatLock.shouldHidePreview(currentAccount, did);
+    }
+
     private CharSequence formatArchivedDialogNames() {
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
         ArrayList<TLRPC.Dialog> dialogs = messagesController.getDialogs(currentDialogFolderId);
@@ -1344,6 +1354,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         CharSequence buttonString = null;
         if (!isForumCell() && (isDialogCell || isTopic)) {
             printingString = MessagesController.getInstance(currentAccount).getPrintingString(currentDialogId, getTopicId(), true);
+        }
+        final boolean chatLockHidden = customDialog == null && isChatLockHidden();
+        if (chatLockHidden) {
+            printingString = null;
         }
         currentMessagePaint = Theme.dialogs_messagePaint[paintIndex];
         boolean checkMessage = true;
@@ -2252,6 +2266,26 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         thumbsCount = 0;
                     }
                 }
+            }
+
+            if (chatLockHidden) {
+                // Chat Lock: only the names stay; no message text, sender, draft, topic, thumbnail or reaction.
+                if (currentDialogFolderId != 0) {
+                    messageString = formatArchivedDialogNames();
+                } else if (currentDialogCommunityId != 0) {
+                    messageString = formatCommunityDialogNames();
+                } else {
+                    messageString = getString(R.string.ChatLockHiddenPreview);
+                }
+                messageNameString = null;
+                buttonString = null;
+                draftMessage = null;
+                draftVoice = false;
+                thumbsCount = 0;
+                hasVideoThumb = false;
+                drawForwardIcon = false;
+                drawGiftIcon = false;
+                currentMessagePaint = Theme.dialogs_messagePaint[paintIndex];
             }
 
             if (titleOverride != null) {
@@ -5682,6 +5716,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             sb.append(". ");
         }
         if (message == null || currentDialogFolderId != 0) {
+            event.setContentDescription(sb);
+            setContentDescription(sb);
+            return;
+        }
+        if (isChatLockHidden()) {
+            sb.append(getString(R.string.ChatLockHiddenPreview));
             event.setContentDescription(sb);
             setContentDescription(sb);
             return;

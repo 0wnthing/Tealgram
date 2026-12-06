@@ -55,6 +55,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ChatLock.ChatLock;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -133,6 +134,8 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
     private boolean isLoading;
     private boolean endReached;
     private int totalCount;
+    /** Chat Lock: hits from locked chats left out of this search so far. */
+    private int chatLockSkippedTotal;
     private int requestIndex;
 
     private String currentDataQuery;
@@ -699,12 +702,18 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             FiltersView.fillTipDates(lastMessagesSearchString, dateData);
             ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, (response, error) -> {
                 ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                final int[] chatLockSkipped = {0};
                 if (error == null) {
                     TLRPC.messages_Messages res = response;
                     int n = res.messages.size();
                     for (int i = 0; i < n; i++) {
                         MessageObject messageObject = new MessageObject(currentAccount, res.messages.get(i), false, true);
                         messageObject.setQuery(finalQuery);
+                        if (ChatLock.isLocked(currentAccount, messageObject.getDialogId())) {
+                            // Chat Lock: no hits from locked chats in search, not even as a row.
+                            chatLockSkipped[0]++;
+                            continue;
+                        }
                         messageObjects.add(messageObject);
                     }
                 }
@@ -730,12 +739,16 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     MessagesController.getInstance(currentAccount).putChats(res.chats, false);
                     if (!filterAndQueryIsSame) {
+                        chatLockSkippedTotal = 0;
+                    }
+                    chatLockSkippedTotal += chatLockSkipped[0];
+                    if (!filterAndQueryIsSame) {
                         messages.clear();
                         messagesById.clear();
                         sections.clear();
                         sectionArrays.clear();
                     }
-                    totalCount = res.count;
+                    totalCount = Math.max(0, res.count - chatLockSkippedTotal);
                     currentDataQuery = finalQuery;
                     int n = messageObjects.size();
                     for (int i = 0; i < n; i++) {

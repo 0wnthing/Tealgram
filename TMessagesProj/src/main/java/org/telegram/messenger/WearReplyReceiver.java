@@ -20,6 +20,8 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 
+import org.telegram.ui.ChatLock.ChatLock;
+
 public class WearReplyReceiver extends BroadcastReceiver {
 
     @Override
@@ -40,6 +42,9 @@ public class WearReplyReceiver extends BroadcastReceiver {
         int[] voiceMsgIds = intent.getIntArrayExtra("voice_msg_ids");
         if (dialogId == 0 || maxId == 0 || !UserConfig.isValidAccount(currentAccount)) {
             return;
+        }
+        if (!ChatLock.allowsExternalReply(currentAccount, dialogId)) {
+            return; // Chat Lock: a reply action left on a notification from before the chat was locked
         }
         AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
         if (DialogObject.isUserDialog(dialogId)) {

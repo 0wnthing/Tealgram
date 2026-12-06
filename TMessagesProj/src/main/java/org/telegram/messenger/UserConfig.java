@@ -21,6 +21,7 @@ import org.telegram.tgnet.tl.TL_account;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import org.telegram.ui.ChatLock.ChatLock;
 
 public class UserConfig extends BaseController {
 
@@ -460,6 +461,8 @@ public class UserConfig extends BaseController {
     }
 
     public void clearConfig() {
+        // Chat Lock: this account's locked chats go with it (by user id, which is cleared below).
+        ChatLock.onAccountRemoved(clientUserId);
         getPreferences().edit().clear().apply();
 
         sharingMyLocationUntil = 0;

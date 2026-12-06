@@ -57,6 +57,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.telegram.ui.ChatLock.ChatLock;
 
 public class HomeScreen extends Screen
         implements DefaultLifecycleObserver, NotificationCenter.NotificationCenterDelegate {
@@ -299,6 +300,9 @@ public class HomeScreen extends Screen
         int added = 0;
         for (int i = 0; i < dialogs.size() && added < MAX_MUSIC_DIALOGS; i++) {
             long dialogId = dialogs.get(i);
+            if (ChatLock.isLocked(currentAccount, dialogId)) {
+                continue; // Chat Lock: a locked chat's music is its media
+            }
             ArrayList<MessageObject> messages = session.getMusicMessages(dialogId);
             if (messages == null || messages.isEmpty()) continue;
             String title;
@@ -418,6 +422,9 @@ public class HomeScreen extends Screen
 
         @Override
         public void onTextReply(@NonNull String text) {
+            if (!ChatLock.allowsExternalReply(currentAccount, dialogId)) {
+                return; // Chat Lock: no replies from the car into a locked chat
+            }
             AndroidUtilities.runOnUIThread(() -> {
                 AccountInstance ai = AccountInstance.getInstance(currentAccount);
                 ai.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(
