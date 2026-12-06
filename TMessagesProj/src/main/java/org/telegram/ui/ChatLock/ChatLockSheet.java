@@ -66,7 +66,11 @@ public class ChatLockSheet extends BottomSheet {
             setCanDismissWithTouchOutside(false);
         }
         pinView = new ChatLockPinView(context, resourcesProvider);
-        setCustomView(pinView);
+        // Scrolls when the screen is short (a phone in landscape, the keyboard up), so no key or link is cut off.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(pinView, new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        setCustomView(scroll);
         if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
             // The chat behind must not show in the recent apps preview while the popup is up.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
