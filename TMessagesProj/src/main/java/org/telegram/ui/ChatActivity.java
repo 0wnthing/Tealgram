@@ -178,6 +178,7 @@ import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.LocationController;
 import org.telegram.messenger.MediaController;
+import org.telegram.messenger.MediaDrafts;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.SendMessageChatArguments;
 import org.telegram.messenger.MessageObject;
@@ -2058,6 +2059,11 @@ public class ChatActivity extends BaseFragment implements
     private class ChatActivityEnterViewDelegate implements ChatActivityEnterView.ChatActivityEnterViewDelegate {
 
         int lastSize;
+
+        @Override
+        public boolean onSendMediaDraft(boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+            return sendMediaDraft(notify, scheduleDate, scheduleRepeatPeriod);
+        }
 
         @Override
         public int getContentViewHeight() {
@@ -8353,6 +8359,21 @@ public class ChatActivity extends BaseFragment implements
         };
         chatActivityEnterView.addTopView(chatActivityEnterTopView, 48);
 
+        mediaDraftStripView = new MediaDraftStripView(context);
+        mediaDraftStripView.setDelegate(new MediaDraftStripView.Delegate() {
+            @Override
+            public void onOpen(int index) {
+                openAttachMenu();
+            }
+
+            @Override
+            public void onRemove(int index) {
+                removeMediaDraftEntry(index);
+            }
+        });
+        chatActivityEnterView.addMediaDraftView(mediaDraftStripView, MediaDraftStripView.HEIGHT_DP);
+        updateMediaDraftStrip(false);
+
         if (chatMode == MODE_EDIT_BUSINESS_LINK) {
             chatActivityEnterView.setEditingBusinessLink(businessLink);
         }
@@ -13325,6 +13346,7 @@ public class ChatActivity extends BaseFragment implements
             };
             chatAttachAlert.setDialogId(getDialogId());
             chatAttachAlert.allowLivePhotos = true;
+            chatAttachAlert.selectionDraftKeeper = this::keepAttachSelectionAsDraft;
             chatAttachAlert.setDelegate(new ChatAttachAlert.ChatAttachViewDelegate() {
                 @Override
                 public void didPressedButton(int button, boolean arg, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long effectId, boolean invertMedia, boolean forceDocument, long payStars) {
@@ -14361,7 +14383,154 @@ public class ChatActivity extends BaseFragment implements
         chatAttachAlert.init();
         chatAttachAlert.getCommentView().setText(chatActivityEnterView.getFieldText());
         chatAttachAlert.parentThemeDelegate = themeDelegate;
-        showDialog(chatAttachAlert);
+        // the chat's media draft is the selection again: sent from the sheet, or kept again when it closes
+        final ArrayList<MediaController.PhotoEntry> mediaDraft = canHaveMediaDraft() ? MediaDrafts.getInstance(currentAccount).get(dialog_id, threadMessageId) : null;
+        if (mediaDraft != null) {
+            chatAttachAlert.getPhotoLayout().restoreSelectionFromDraft(new ArrayList<>(mediaDraft));
+        }
+        if (showDialog(chatAttachAlert) == null) {
+            // not shown (another dialog is up): the draft stays as it was
+            if (mediaDraft != null) {
+                chatAttachAlert.getPhotoLayout().takeSelectionForDraft();
+            }
+            return;
+        }
+        if (mediaDraft != null) {
+            MediaDrafts.getInstance(currentAccount).clear(dialog_id, threadMessageId);
+            updateMediaDraftStrip(true);
+        }
+    }
+
+    /* Media drafts: photos and videos picked in the attach menu stay with the chat when it closes unsent. */
+
+    private MediaDraftStripView mediaDraftStripView;
+
+    private boolean canHaveMediaDraft() {
+        return chatMode == MODE_DEFAULT && !inPreviewMode && chatActivityEnterView != null
+            && chatActivityEnterView.getEditingMessageObject() == null
+            && !chatActivityEnterView.isEphemeralMessageVisible()
+            && !(currentChat != null && messageSuggestionParams != null);
+    }
+
+    /** The attach menu closes with photos or videos picked: they (and the caption) stay with the chat as its draft. */
+    private boolean keepAttachSelectionAsDraft() {
+        if (chatAttachAlert == null || !canHaveMediaDraft() || getParentActivity() == null) {
+            return false;
+        }
+        final ArrayList<MediaController.PhotoEntry> entries = chatAttachAlert.getPhotoLayout().takeSelectionForDraft();
+        if (entries.isEmpty()) {
+            return false;
+        }
+        final CharSequence caption = chatAttachAlert.getCommentView().getText();
+        chatActivityEnterView.setFieldText(caption != null ? new SpannableStringBuilder(caption) : "");
+        MediaDrafts.getInstance(currentAccount).set(dialog_id, threadMessageId, entries);
+        updateMediaDraftStrip(true);
+        return true;
+    }
+
+    private void updateMediaDraftStrip(boolean animated) {
+        if (chatActivityEnterView == null || mediaDraftStripView == null) {
+            return;
+        }
+        final ArrayList<MediaController.PhotoEntry> entries = canHaveMediaDraft() ? MediaDrafts.getInstance(currentAccount).get(dialog_id, threadMessageId) : null;
+        if (entries != null) {
+            mediaDraftStripView.setEntries(entries);
+        }
+        chatActivityEnterView.setMediaDraftVisible(entries != null, animated);
+    }
+
+    private void removeMediaDraftEntry(int index) {
+        final ArrayList<MediaController.PhotoEntry> entries = MediaDrafts.getInstance(currentAccount).get(dialog_id, threadMessageId);
+        if (entries == null || index < 0 || index >= entries.size()) {
+            return;
+        }
+        final ArrayList<MediaController.PhotoEntry> left = new ArrayList<>(entries);
+        left.remove(index);
+        MediaDrafts.getInstance(currentAccount).set(dialog_id, threadMessageId, left);
+        updateMediaDraftStrip(true);
+    }
+
+    /** The send button with a media draft: its photos and videos go as albums, the field's text as the caption. */
+    private boolean sendMediaDraft(boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+        final ArrayList<MediaController.PhotoEntry> draft = canHaveMediaDraft() ? MediaDrafts.getInstance(currentAccount).get(dialog_id, threadMessageId) : null;
+        if (draft == null || getParentActivity() == null) {
+            return false;
+        }
+        final CharSequence fieldText = chatActivityEnterView.getFieldText();
+        final CharSequence[] caption = new CharSequence[]{ fieldText == null ? "" : AndroidUtilities.getTrimmedString(fieldText) };
+        if (caption[0].length() > getMessagesController().getCaptionMaxLengthLimit()) {
+            // too long for a caption: the attach menu shows the limit, and the text can be cut there
+            openAttachMenu();
+            return true;
+        }
+        final ArrayList<TLRPC.MessageEntity> entities = caption[0].length() > 0 ? getMediaDataController().getEntities(caption, currentEncryptedChat == null || AndroidUtilities.getPeerLayerVersion(currentEncryptedChat.layer) >= 101) : null;
+        final ArrayList<MediaController.PhotoEntry> entries = new ArrayList<>(draft);
+        final long threadId = threadMessageId;
+        AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, entries.size(), payStars -> {
+            if (getParentActivity() == null) {
+                return;
+            }
+            final int albumsCount = (int) Math.ceil(entries.size() / 10f);
+            for (int i = 0; i < albumsCount; ++i) {
+                final ArrayList<SendMessagesHelper.SendingMediaInfo> photos = new ArrayList<>();
+                for (int a = i * 10; a < Math.min(entries.size(), (i + 1) * 10); a++) {
+                    final MediaController.PhotoEntry photoEntry = entries.get(a);
+                    final SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
+                    info.imagePath = photoEntry.imagePath;
+                    info.isLivePhoto = photoEntry.isLivePhoto();
+                    if (!photoEntry.isVideo && photoEntry.imagePath != null) {
+                        info.path = photoEntry.imagePath;
+                        if (photoEntry.isHighQuality()) {
+                            info.originalPhotoEntry = photoEntry.clone();
+                        }
+                    } else if (photoEntry.path != null) {
+                        info.path = photoEntry.path;
+                    }
+                    info.thumbPath = photoEntry.thumbPath;
+                    info.coverPath = photoEntry.coverPath;
+                    info.coverPhoto = photoEntry.coverPhoto;
+                    info.isVideo = photoEntry.isVideo;
+                    info.discardLivePhoto = photoEntry.isUnalivePhoto();
+                    info.livePhotoVideoOffset = photoEntry.livePhotoVideoOffset;
+                    info.livePhotoTimestampUs = photoEntry.livePhotoTimestampUs;
+                    if (a == 0 && caption[0].length() > 0) {
+                        info.caption = caption[0].toString();
+                        info.entities = entities;
+                    } else {
+                        info.caption = photoEntry.caption != null ? photoEntry.caption.toString() : null;
+                        info.entities = photoEntry.entities;
+                    }
+                    info.masks = photoEntry.stickers;
+                    info.ttl = photoEntry.ttl;
+                    info.videoEditedInfo = photoEntry.editedInfo;
+                    info.canDeleteAfter = photoEntry.canDeleteAfter;
+                    info.updateStickersOrder = SendMessagesHelper.checkUpdateStickersOrder(info.caption);
+                    info.hasMediaSpoilers = photoEntry.hasSpoiler;
+                    info.stars = photoEntry.starsAmount;
+                    info.highQuality = photoEntry.isHighQuality();
+                    photos.add(info);
+                    photoEntry.reset();
+                }
+                if (photos.isEmpty()) {
+                    continue;
+                }
+                SendMessagesHelper.prepareSendingMedia(getAccountInstance(), photos, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, false, true, null, notify, scheduleDate, scheduleRepeatPeriod, chatMode, i == 0 && photos.get(0).updateStickersOrder, null, getMessageChatSendParams(), 0, false, payStars, getSendMonoForumPeerId(), messageSuggestionParams);
+            }
+            MediaDrafts.getInstance(currentAccount).clear(dialog_id, threadId);
+            updateMediaDraftStrip(true);
+            afterMessageSend();
+            if (chatActivityEnterView != null) {
+                chatActivityEnterView.setFieldText("");
+            }
+            if (scheduleDate != 0) {
+                if (scheduledMessagesCount == -1) {
+                    scheduledMessagesCount = 0;
+                }
+                scheduledMessagesCount += entries.size();
+                updateScheduledInterface(true);
+            }
+        });
+        return true;
     }
 
     public void openAttachMenuForCreatingSticker() {

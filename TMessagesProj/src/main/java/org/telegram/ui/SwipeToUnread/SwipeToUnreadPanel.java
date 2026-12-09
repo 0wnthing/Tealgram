@@ -102,10 +102,16 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     private boolean cardDragging;
     /** The finger went down on the selected card's live preview (and has not turned into the card's drag). */
     private boolean previewTouch;
+    private final int maxFlingVelocity;
     private boolean previewTouchMoved;
     /** That finger stopped the preview's fling: lifting it is no tap. */
     private boolean previewTouchStoppedScroll;
     private boolean previewTouchOnPageDown;
+    /** A vertical drag on the selected card's live preview: the panel scrolls the chat's list by it. */
+    private boolean previewScrolling;
+    private float lastScrollY;
+    /** The finger that went down on the card stopped the preview's fling: lifting it is no tap. */
+    private boolean downStoppedScroll;
     private float cardOffset;
     private int peekIndex = -1;
     private ValueAnimator flipAnimator;
@@ -118,6 +124,7 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
         this.resourcesProvider = resourcesProvider;
         this.delegate = delegate;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        maxFlingVelocity = ViewConfiguration.get(context).getScaledMaximumFlingVelocity();
         setWillNotDraw(false);
         setClipChildren(false);
         // the panel takes every touch once it stands; until the finger that pulled it lifts, the list keeps that finger
@@ -449,8 +456,14 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
                 if (inRow || inCard && current.isList()) {
                     return false;
                 }
+                if (inCard && current.preview != null && flipAnimator == null
+                        && !current.preview.isPageDownButtonAt(this, ev.getX(), ev.getY())) {
+                    // the panel takes the finger and scrolls the preview's list itself (onTouchEvent): a finger handed
+                    // to the preview's own views never scrolled it on a device, and no message ever sees a press
+                    return true;
+                }
                 if (inCard && current.preview != null && flipAnimator == null) {
-                    // the live preview gets the finger until it turns into a sideways drag of the card
+                    // on the page-down button: it gets the finger (a tap jumps down) until the finger moves
                     downX = ev.getX();
                     downY = ev.getY();
                     downInCard = true;
@@ -484,6 +497,16 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
+                final float dy = ev.getY() - downY;
+                if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+                    // the finger left the page-down button upwards or downwards: the panel scrolls the list
+                    previewTouch = false;
+                    downInCard = true;
+                    previewScrolling = true;
+                    lastScrollY = ev.getY();
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
                 return false;
             }
         }
@@ -510,6 +533,13 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
                 downY = event.getY();
                 downInCard = isInCard(downX, downY) && !current.isList();
                 cardDragging = false;
+                previewScrolling = false;
+                lastScrollY = downY;
+                // a finger on a flinging preview only stops it
+                downStoppedScroll = downInCard && current.preview != null && current.preview.stopScroll();
+                if (downInCard && current.preview != null) {
+                    cancelPrepare();
+                }
                 if (downInCard && flipAnimator != null) {
                     // catch the card mid-flip
                     cancelFlip();
@@ -522,13 +552,24 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
                     return true;
                 }
                 final float dx = event.getX() - downX;
-                if (!cardDragging && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(event.getY() - downY)) {
+                final float dy = event.getY() - downY;
+                if (!cardDragging && !previewScrolling && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
                     cardDragging = true;
                     downX = event.getX();
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                } else if (!cardDragging && !previewScrolling && current.preview != null && Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+                    // up and down on a live preview: read the chat, as in the chat list's long-press preview
+                    previewScrolling = true;
+                    lastScrollY = event.getY();
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
                 if (cardDragging) {
                     dragCard(event.getX() - downX);
+                } else if (previewScrolling) {
+                    if (current.preview != null) {
+                        current.preview.scrollBy((int) (lastScrollY - event.getY()));
+                    }
+                    lastScrollY = event.getY();
                 }
                 return true;
             }
@@ -539,14 +580,21 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
                 if (cardDragging) {
                     velocityTracker.computeCurrentVelocity(1000);
                     settleCard(up ? velocityTracker.getXVelocity() : 0);
+                } else if (previewScrolling) {
+                    if (up && current.preview != null) {
+                        velocityTracker.computeCurrentVelocity(1000, maxFlingVelocity);
+                        current.preview.fling(velocityTracker.getYVelocity());
+                    }
                 } else if (up && !moved) {
-                    if (downInCard) {
+                    if (downInCard && !downStoppedScroll) {
                         openSelected();
                     } else if (!isInCard(downX, downY)) {
                         delegate.onPanelDismiss();
                     }
                 }
                 cardDragging = false;
+                previewScrolling = false;
+                downStoppedScroll = false;
                 velocityTracker.recycle();
                 velocityTracker = null;
                 schedulePrepare(150);
@@ -750,7 +798,7 @@ final class SwipeToUnreadPanel extends FrameLayout implements SwipeToUnreadRowVi
     }
 
     private boolean isBusy() {
-        return appearAnimator != null || flipAnimator != null || cardDragging || previewTouch || row.isTracking() || current.getAlpha() < 1f
+        return appearAnimator != null || flipAnimator != null || cardDragging || previewTouch || previewScrolling || row.isTracking() || current.getAlpha() < 1f
             || current.preview != null && current.preview.isScrolling();
     }
 

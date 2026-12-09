@@ -288,6 +288,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public interface ChatActivityEnterViewDelegate {
+        /** Media drafts: sends the chat's media draft with the field's text as its caption; false sends as usual. */
+        default boolean onSendMediaDraft(boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+            return false;
+        }
+
 
         default void onEditTextScroll() {}
         
@@ -10664,6 +10669,37 @@ public class ChatActivityEnterView extends FrameLayout implements
         checkUi_TopViewVisibility();
     }
 
+    /** Media drafts: the strip of the chat's draft photos and videos, between the top view and the field. */
+    private View mediaDraftView;
+    private boolean hasMediaDraft;
+
+    public void addMediaDraftView(View view, int height) {
+        if (view == null || mediaDraftView != null) {
+            return;
+        }
+        mediaDraftView = view;
+        mediaDraftView.setVisibility(GONE);
+        addView(mediaDraftView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, height, Gravity.TOP | Gravity.LEFT));
+        checkUi_TopViewVisibility();
+    }
+
+    public void setMediaDraftVisible(boolean visible, boolean animated) {
+        if (mediaDraftView == null) {
+            visible = false;
+        }
+        hasMediaDraft = visible;
+        animatorMediaDraftVisibility.setValue(visible && editingMessageObject == null, animated);
+        checkSendButton(animated);
+    }
+
+    public boolean hasMediaDraft() {
+        return hasMediaDraft;
+    }
+
+    private float getMediaDraftHeight() {
+        return mediaDraftView != null ? mediaDraftView.getLayoutParams().height : 0;
+    }
+
     public void setForceShowSendButton(boolean value, boolean animated) {
         forceShowSendButton = value;
         checkSendButton(animated);
@@ -10851,18 +10887,22 @@ public class ChatActivityEnterView extends FrameLayout implements
     public static final int DEFAULT_HEIGHT = 44;
 
     private boolean resizeForTopViewLastShow;
-    private void resizeForTopView(boolean show) {
-        if (resizeForTopViewLastShow == show) {
+    private boolean resizeForMediaDraftLastShow;
+
+    private void resizeForTopView(boolean show, boolean showMediaDraft) {
+        if (resizeForTopViewLastShow == show && resizeForMediaDraftLastShow == showMediaDraft) {
             return;
         }
 
+        final int above = (show && topView != null ? topView.getLayoutParams().height : 0) + (showMediaDraft ? (int) getMediaDraftHeight() : 0);
         LayoutParams layoutParams = (LayoutParams) textFieldContainer.getLayoutParams();
-        layoutParams.topMargin = (show ? topView.getLayoutParams().height : 0);
+        layoutParams.topMargin = above;
         layoutParams.topMargin += dp(9); // for prevent clipping
         textFieldContainer.setLayoutParams(layoutParams);
 
         resizeForTopViewLastShow = show;
-        setMinimumHeight(dp(44) + (show ? topView.getLayoutParams().height : 0));
+        resizeForMediaDraftLastShow = showMediaDraft;
+        setMinimumHeight(dp(44) + above);
         if (stickersExpanded) {
             if (searchingType == 0) {
                 setStickersExpanded(false, true, false);
@@ -11778,6 +11818,13 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     protected boolean sendMessageInternal(boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars, boolean allowConfirm) {
+        if (hasMediaDraft && editingMessageObject == null && audioToSend == null && videoToSendMessageObject == null && !richDraftActive
+                && !(slowModeTimer == Integer.MAX_VALUE && !isInScheduleMode()) && delegate != null
+                && delegate.onSendMediaDraft(notify, scheduleDate, scheduleRepeatPeriod)) {
+            // the draft's photos and videos go as an album, the field's text as its caption (the host clears both)
+            lastTypingTimeSend = 0;
+            return false;
+        }
         final boolean allowConfirmFinal = allowConfirm && !animatorEphemeralMessageVisibility.getValue();
 
         final Runnable send = () -> {
@@ -12639,7 +12686,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                     }
                 }
             }
-        } else if (message.length() > 0 || forceShowSendButton || richDraftActive || audioToSend != null || videoToSendMessageObject != null || slowModeTimer == Integer.MAX_VALUE && !isSlowModeIgnored() || isLiveComment && getStarsPrice() > 0 || animatorIsBlockedByStreaming.getValue()) {
+        } else if (message.length() > 0 || forceShowSendButton || hasMediaDraft || richDraftActive || audioToSend != null || videoToSendMessageObject != null || slowModeTimer == Integer.MAX_VALUE && !isSlowModeIgnored() || isLiveComment && getStarsPrice() > 0 || animatorIsBlockedByStreaming.getValue()) {
             shownSendButton = true;
             final String caption = messageEditText == null ? null : messageEditText.getCaption();
             boolean showBotButton = caption != null && (getSendButtonInternal().getVisibility() == VISIBLE || expandStickersButton != null && expandStickersButton.getVisibility() == VISIBLE);
@@ -14541,6 +14588,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         boolean hadEditingMessage = editingMessageObject != null;
         editingMessageObject = messageObject;
         editingCaption = caption;
+        // a media draft's strip steps aside while a message is edited
+        animatorMediaDraftVisibility.setValue(hasMediaDraft && editingMessageObject == null, true);
         CharSequence textToSetWithKeyboard;
         if (editingMessageObject != null) {
             captionAbove = groupedMessages != null ? groupedMessages.captionAbove : messageObject.messageOwner.invert_media;
@@ -18771,6 +18820,9 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (topView != null && topView.getVisibility() == View.VISIBLE) {
             h -= (1f - getTopViewEnterProgress()) * topView.getLayoutParams().height;
         }
+        if (mediaDraftView != null && mediaDraftView.getVisibility() == View.VISIBLE) {
+            h -= (1f - animatorMediaDraftVisibility.getFloatValue()) * getMediaDraftHeight();
+        }
         return h;
     }
 
@@ -20635,9 +20687,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     private static final int ANIMATOR_ID_TOP_VIEW_VISIBILITY = 1;
     private static final int ANIMATOR_ID_BLOCKED_BY_BOT_TYPING = 2;
     private static final int ANIMATOR_ID_EPHEMERAL_MESSAGE_VISIBILITY = 3;
+    private static final int ANIMATOR_ID_MEDIA_DRAFT_VISIBILITY = 4;
 
     private final FactorAnimator animatorInputFieldHeight = new FactorAnimator(ANIMATOR_ID_INPUT_FIELD_HEIGHT, this, ChatListItemAnimator.DEFAULT_INTERPOLATOR, ChatListItemAnimator.DEFAULT_DURATION);
     private final BoolAnimator animatorTopViewVisibility = new BoolAnimator(ANIMATOR_ID_TOP_VIEW_VISIBILITY, this, ChatListItemAnimator.DEFAULT_INTERPOLATOR, ChatListItemAnimator.DEFAULT_DURATION);
+    private final BoolAnimator animatorMediaDraftVisibility = new BoolAnimator(ANIMATOR_ID_MEDIA_DRAFT_VISIBILITY, this, ChatListItemAnimator.DEFAULT_INTERPOLATOR, ChatListItemAnimator.DEFAULT_DURATION);
     private final BoolAnimator animatorIsBlockedByStreaming = new BoolAnimator(ANIMATOR_ID_BLOCKED_BY_BOT_TYPING, this, CubicBezierInterpolator.EASE_OUT_QUINT, 320);
     private final BoolAnimator animatorEphemeralMessageVisibility = new BoolAnimator(ANIMATOR_ID_EPHEMERAL_MESSAGE_VISIBILITY, this, CubicBezierInterpolator.EASE_OUT_QUINT, 320);
 
@@ -20649,7 +20703,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             onNewVoiceIslandHeight(factor);
             checkUi_IslandTotalHeight();
             checkUi_TopViewVisibility();
-        } else if (id == ANIMATOR_ID_TOP_VIEW_VISIBILITY) {
+        } else if (id == ANIMATOR_ID_TOP_VIEW_VISIBILITY || id == ANIMATOR_ID_MEDIA_DRAFT_VISIBILITY) {
             checkUi_IslandTotalHeight();
             checkUi_TopViewVisibility();
         } else if (id == ANIMATOR_ID_BLOCKED_BY_BOT_TYPING) {
@@ -20674,15 +20728,23 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private void checkUi_TopViewVisibility() {
         final float visibility = animatorTopViewVisibility.getFloatValue();
+        final float mediaDraftVisibility = animatorMediaDraftVisibility.getFloatValue();
+        final float y = getMeasuredHeight() - animatorInputFieldHeight.getFactor();
+        // the media draft's strip sits on the field, the top view (reply, edit, link) on the strip
+        final float mediaDraftShift = getMediaDraftHeight() * mediaDraftVisibility;
+
+        if (mediaDraftView != null) {
+            mediaDraftView.setTranslationY(y - mediaDraftShift);
+            mediaDraftView.setAlpha(mediaDraftVisibility);
+            mediaDraftView.setVisibility(mediaDraftVisibility > 0 ? VISIBLE : GONE);
+        }
 
         if (topView != null) {
-            final float y = getMeasuredHeight() - animatorInputFieldHeight.getFactor();
-
-            topView.setTranslationY(y - topView.getMeasuredHeight() * visibility);
+            topView.setTranslationY(y - mediaDraftShift - topView.getMeasuredHeight() * visibility);
             topView.setVisibility(visibility > 0 ? VISIBLE : GONE);
         }
 
-        resizeForTopView(visibility > 0);
+        resizeForTopView(visibility > 0, mediaDraftVisibility > 0);
     }
 
 
@@ -20696,7 +20758,11 @@ public class ChatActivityEnterView extends FrameLayout implements
             (animatorTopViewVisibility.getValue() ? 1 : 0):
             animatorTopViewVisibility.getFloatValue();
 
-        return fieldHeight + (topView != null ? topView.getMeasuredHeight() : 0) * topViewVisibility;
+        final float mediaDraftVisibility = target ?
+            (animatorMediaDraftVisibility.getValue() ? 1 : 0):
+            animatorMediaDraftVisibility.getFloatValue();
+
+        return fieldHeight + (topView != null ? topView.getMeasuredHeight() : 0) * topViewVisibility + getMediaDraftHeight() * mediaDraftVisibility;
     }
 
 

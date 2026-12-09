@@ -26,6 +26,7 @@ public final class GalleryPhotoPool {
     }
 
     private static final class Slot {
+        /** null for an entry adopted from elsewhere (a media draft) until a row of the gallery asks for it */
         GalleryItem item;
         final MediaController.PhotoEntry entry;
 
@@ -47,8 +48,23 @@ public final class GalleryPhotoPool {
         if (slot == null) {
             slot = new Slot(item, newEntry(item));
             slots.put(item.id, slot);
+        } else if (slot.item == null) {
+            slot.item = item;
         }
         return slot.entry;
+    }
+
+    /**
+     * Makes this entry the one of its gallery row for this session (a media draft back in the attach menu),
+     * so the gallery, the viewer and the selection share it, with its edits. An entry of the row that the
+     * session has made already is replaced.
+     */
+    public void adopt(MediaController.PhotoEntry entry) {
+        if (entry == null) {
+            return;
+        }
+        final Slot slot = slots.get(entry.imageId);
+        slots.put(entry.imageId, new Slot(slot != null ? slot.item : null, entry));
     }
 
     /** The row of an entry of this pool, or null. */
@@ -68,6 +84,13 @@ public final class GalleryPhotoPool {
     public void sync(GallerySnapshot snapshot, Keep keep) {
         for (int i = slots.size() - 1; i >= 0; i--) {
             final Slot slot = slots.valueAt(i);
+            if (slot.item == null) {
+                // adopted, no row asked for it yet: it stays while it is selected
+                if (!keep.keep(slot.entry)) {
+                    slots.removeAt(i);
+                }
+                continue;
+            }
             GalleryItem current = snapshot.find(slot.item.id, slot.item.video);
             if (current == null) {
                 // a row can only change table by a re-scan that gives it a new id, but check both
