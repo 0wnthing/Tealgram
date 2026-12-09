@@ -14387,10 +14387,18 @@ public class ChatActivity extends BaseFragment implements
         final ArrayList<MediaController.PhotoEntry> mediaDraft = canHaveMediaDraft() ? MediaDrafts.getInstance(currentAccount).get(dialog_id, threadMessageId) : null;
         if (mediaDraft != null) {
             chatAttachAlert.getPhotoLayout().restoreSelectionFromDraft(new ArrayList<>(mediaDraft));
+        }
+        if (showDialog(chatAttachAlert) == null) {
+            // not shown (another dialog is up): the draft stays as it was
+            if (mediaDraft != null) {
+                chatAttachAlert.getPhotoLayout().takeSelectionForDraft();
+            }
+            return;
+        }
+        if (mediaDraft != null) {
             MediaDrafts.getInstance(currentAccount).clear(dialog_id, threadMessageId);
             updateMediaDraftStrip(true);
         }
-        showDialog(chatAttachAlert);
     }
 
     /* Media drafts: photos and videos picked in the attach menu stay with the chat when it closes unsent. */
