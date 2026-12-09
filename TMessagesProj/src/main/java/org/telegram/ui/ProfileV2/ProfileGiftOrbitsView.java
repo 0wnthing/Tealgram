@@ -187,6 +187,8 @@ public class ProfileGiftOrbitsView extends ProfileGiftsView {
 
     public ProfileGiftOrbitsView(Context context, int currentAccount, long dialogId, @NonNull View avatarContainer, ProfileActivity.AvatarImageView avatarImage, Theme.ResourcesProvider resourcesProvider) {
         super(context, currentAccount, dialogId, avatarContainer, avatarImage, resourcesProvider);
+        // the drops are this view's own: not the base view's bubbles (nor their shaders, nor their spin)
+        setBubbles(false);
         frontView = new FrontView(context);
         updateReduceMotion();
     }
