@@ -19,7 +19,6 @@ import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
-import org.telegram.ui.ProfileActivity2;
 import org.telegram.ui.SecretMediaViewer;
 import org.telegram.ui.Stories.StoryViewer;
 import org.telegram.ui.TopicsFragment;
@@ -108,16 +107,6 @@ public final class ChatLockGate {
             if (fragment instanceof TopicsFragment) {
                 long chatId = args.getLong("chat_id", 0);
                 return chatId != 0 ? -chatId : 0;
-            }
-            if (fragment instanceof ProfileActivity2) {
-                if (args.containsKey("dialog_id")) {
-                    return args.getLong("dialog_id");
-                }
-                if (args.containsKey("chat_id")) {
-                    return -args.getLong("chat_id");
-                }
-                // No id is the own profile, which is not Saved Messages.
-                return args.getLong("user_id", 0);
             }
             if (fragment instanceof MediaActivity || fragment instanceof CalendarActivity) {
                 // A chat's shared media and its calendar of messages.
