@@ -31,8 +31,8 @@ import java.util.ArrayList;
  * notifications, the raise-to-ear sensor and the bulletins, and saves its draft when paused, all of which belong to the
  * chat the panel sits on. Not resumed, it also reads nothing, however far it is scrolled: messages are marked as read
  * only by a resumed chat that is not in preview mode, mentions only out of preview mode, and reactions and poll votes
- * only after an open animation, which it never has. The panel lets its list scroll and its page-down button work, but
- * no other press reaches it (a tap opens the chat), so nothing in it is played, voted on or opened. It cannot open
+ * only after an open animation, which it never has. The panel scrolls its list (scrollBy, fling) and lets its page-down
+ * button work, but no other press reaches it (a tap opens the chat), so nothing in it is played, voted on or opened. It cannot open
  * screens, show dialogs or close the chat under it either: those calls end the panel instead.
  */
 final class SwipeToUnreadPreview {
@@ -56,6 +56,36 @@ final class SwipeToUnreadPreview {
     boolean isScrolling() {
         final RecyclerView list = destroyed ? null : fragment.getChatListView();
         return list != null && list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE;
+    }
+
+    /**
+     * Scrolls the chat's list by {@code dy} pixels, as a finger moving up by {@code dy} would. The panel drives the
+     * list itself instead of handing it the finger: a finger on the preview's own views never scrolled it on devices,
+     * and this way no message ever sees a press either.
+     */
+    void scrollBy(int dy) {
+        final RecyclerView list = destroyed ? null : fragment.getChatListView();
+        if (list != null && dy != 0) {
+            list.scrollBy(0, dy);
+        }
+    }
+
+    /** Flings the chat's list as a lifted finger moving at {@code velocityY} px/s would. */
+    void fling(float velocityY) {
+        final RecyclerView list = destroyed ? null : fragment.getChatListView();
+        if (list != null) {
+            list.fling(0, (int) -velocityY);
+        }
+    }
+
+    /** Stops a fling of the chat's list. Returns whether it was moving. */
+    boolean stopScroll() {
+        final RecyclerView list = destroyed ? null : fragment.getChatListView();
+        if (list == null || list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+            return false;
+        }
+        list.stopScroll();
+        return true;
     }
 
     /** Whether a point of {@code parent} is on the chat's page-down button (shown once the chat is scrolled up). */
