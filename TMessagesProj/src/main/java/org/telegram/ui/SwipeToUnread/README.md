@@ -89,7 +89,9 @@ that arrives while its message is on the card is marked as seen, as in the chat 
 (deleted, left, blocked) the panel closes instead of the chat under it.
 
 Its list scrolls under the finger and its page-down arrow works, but the panel keeps every other press from it: a tap
-opens the chat, a long press does nothing, and a sideways drag swipes the card. So nothing in a preview is played,
+opens the chat, a long press does nothing, and a sideways drag swipes the card. The panel scrolls the list itself
+(`SwipeToUnreadPreview.scrollBy` and `fling`) rather than handing the finger to the preview's views, which never scrolled
+it on a device; only a finger on the page-down arrow reaches the preview, and it is taken back as soon as it moves. So nothing in a preview is played,
 voted on, opened or reacted to; a tap on its mention or reaction button opens the chat like any other tap (those
 buttons read what they jump to).
 A tap that stops a fling only stops it. A "joined Telegram" chat, which the chat screen otherwise reads as soon as it
