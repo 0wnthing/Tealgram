@@ -1945,6 +1945,64 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
         cameraAttachAdapter.notifyDataSetChanged();
     }
 
+    /**
+     * Media drafts: the selection leaves the picking session, with its edits, as the chat's draft (the sheet
+     * closes without sending it). The entries are no longer the session's: the next session does not reset
+     * them, and a photo taken with the camera keeps its file.
+     */
+    public ArrayList<MediaController.PhotoEntry> takeSelectionForDraft() {
+        final ArrayList<MediaController.PhotoEntry> entries = new ArrayList<>();
+        for (int i = 0; i < selectedPhotosOrder.size(); i++) {
+            final Object o = selectedPhotos.get(selectedPhotosOrder.get(i));
+            if (o instanceof MediaController.PhotoEntry) {
+                final MediaController.PhotoEntry entry = (MediaController.PhotoEntry) o;
+                entry.isAttachSpoilerRevealed = false;
+                entries.add(entry);
+                cameraPhotos.remove(entry);
+            }
+        }
+        selectedPhotos.clear();
+        selectedPhotosOrder.clear();
+        return entries;
+    }
+
+    /**
+     * Media drafts: a chat's draft becomes the selection of this picking session (after {@link #onInit}, which
+     * starts it empty), so its photos are checked in the gallery and sent from here with their edits.
+     */
+    public void restoreSelectionFromDraft(ArrayList<MediaController.PhotoEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            final MediaController.PhotoEntry entry = entries.get(i);
+            if (entry == null || selectedPhotos.containsKey(entry.imageId)) {
+                continue;
+            }
+            if (entry.imageId < 0) {
+                // taken with the camera: shown in the camera's row, and ids of new shots go on below it
+                if (!cameraPhotos.contains(entry)) {
+                    cameraPhotos.add(entry);
+                }
+                lastImageId = Math.min(lastImageId, entry.imageId - 1);
+            } else {
+                photoPool.adopt(entry);
+            }
+            selectedPhotos.put(entry.imageId, entry);
+            selectedPhotosOrder.add(entry.imageId);
+        }
+        updatePhotosCounter(false);
+        updateCheckedPhotoIndices();
+        updateCheckedPhotos();
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        if (cameraAttachAdapter != null) {
+            cameraAttachAdapter.notifyDataSetChanged();
+        }
+        parentAlert.updateCountButton(0);
+    }
+
     private void updateAlbumsDropDown() {
         dropDownContainer.removeAllSubItems();
         if (mediaEnabled) {

@@ -8919,6 +8919,23 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
     protected boolean allowPassConfirmationAlert = false;
 
+    /** Media drafts: the host keeps the photos and videos picked in the gallery when the sheet closes unsent. */
+    public interface SelectionDraftKeeper {
+        /** Takes the gallery's selection (and the caption) as the chat's draft; false leaves them to the sheet. */
+        boolean keepSelection();
+    }
+
+    @Nullable
+    public SelectionDraftKeeper selectionDraftKeeper;
+
+    private boolean canKeepSelectionAsDraft() {
+        return selectionDraftKeeper != null
+            && (currentAttachLayout == photoLayout || currentAttachLayout == photoPreviewLayout)
+            && photoLayout != null && photoLayout.getSelectedItemsCount() > 0
+            && !isPhotoPicker && !isStickerMode && !storyMediaPicker && !isPollAttach && avatarPicker == 0
+            && editingMessageObject == null;
+    }
+
     public void dismiss(boolean passConfirmationAlert) {
         if (passConfirmationAlert) {
             this.allowPassConfirmationAlert = passConfirmationAlert;
@@ -8941,6 +8958,10 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         BaseFragment baseFragment = this.baseFragment;
         if (baseFragment == null) {
             baseFragment = LaunchActivity.getLastFragment();
+        }
+        if (!allowPassConfirmationAlert && !confirmationAlertShown && canKeepSelectionAsDraft() && selectionDraftKeeper.keepSelection()) {
+            // the picked photos and videos stay with the chat as its draft: nothing is lost, no prompt
+            allowPassConfirmationAlert = true;
         }
         if (!allowPassConfirmationAlert && baseFragment != null && currentAttachLayout.getSelectedItemsCount() > 0 && !isPhotoPicker) {
             if (confirmationAlertShown) {

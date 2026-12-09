@@ -75,6 +75,8 @@ import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MediaController;
+import org.telegram.messenger.MediaDrafts;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -553,6 +555,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private int printingStringType;
     private boolean draftVoice;
     private TLRPC.DraftMessage draftMessage;
+    /** Media drafts: the photos and videos kept with the chat, shown in the draft line */
+    private ArrayList<MediaController.PhotoEntry> draftMedia;
 
     private final AnimatedFloat premiumBlockedT = new AnimatedFloat(this, 0, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
     private boolean premiumBlocked;
@@ -1623,6 +1627,18 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 draftMessage = null;
             }
 
+            if (isTopic) {
+                draftMedia = MediaDrafts.getInstance(currentAccount).get(currentDialogId, getTopicId());
+            } else if (isDialogCell || isSavedDialogCell) {
+                draftMedia = MediaDrafts.getInstance(currentAccount).get(currentDialogId, 0);
+            } else {
+                draftMedia = null;
+            }
+            if (draftMedia != null && (ChatObject.isChannel(chat) && !chat.megagroup && !chat.creator && (chat.admin_rights == null || !chat.admin_rights.post_messages) ||
+                    chat != null && (chat.left || chat.kicked) || forbidDraft || ChatObject.isForum(chat) && !isTopic)) {
+                draftMedia = null;
+            }
+
             if ((draftVoice || draftMessage != null) && (!draftVoice && draftMessage != null && TextUtils.isEmpty(draftMessage.message) && draftMessage.rich_message == null && (draftMessage.reply_to == null || draftMessage.reply_to.reply_to_msg_id == 0) || draftMessage != null && lastDate > draftMessage.date && unreadCount != 0) ||
                     ChatObject.isChannel(chat) && !chat.megagroup && !chat.creator && (chat.admin_rights == null || !chat.admin_rights.post_messages) ||
                     chat != null && (chat.left || chat.kicked) || forbidDraft || ChatObject.isForum(chat) && !isTopic) {
@@ -1633,6 +1649,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (isForumCell()) {
                 draftMessage = null;
                 draftVoice = false;
+                draftMedia = null;
                 needEmoji = true;
                 updateMessageThumbs();
                 messageNameString = ChatObject.isMonoForum(chat) ? null : AndroidUtilities.escape(getMessageNameString());
@@ -1657,6 +1674,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else if (!TextUtils.isEmpty(customMessage)) {
                 draftMessage = null;
                 draftVoice = false;
+                draftMedia = null;
                 messageString = customMessage;
                 timeString = "";
                 currentMessagePaint = Theme.dialogs_messagePaint[paintIndex];
@@ -1687,7 +1705,29 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     lastPrintString = null;
                     printingStringType = -1;
                 }
-                if (draftVoice || draftMessage != null) {
+                if (draftMedia != null) {
+                    // Draft: [thumbnails] the caption, or what the draft holds
+                    checkMessage = false;
+                    messageNameString = getString(R.string.Draft);
+                    setDraftMediaThumbs(draftMedia);
+                    final boolean hasText = draftMessage != null && !TextUtils.isEmpty(draftMessage.message);
+                    CharSequence mess = hasText ? draftMessage.message : formatDraftMediaLabel(draftMedia);
+                    if (mess.length() > 150) {
+                        mess = mess.subSequence(0, 150);
+                    }
+                    Spannable messSpan = new SpannableString(mess);
+                    if (hasText) {
+                        MediaDataController.addTextStyleRuns(draftMessage, messSpan, TextStyleSpan.FLAG_STYLE_SPOILER | TextStyleSpan.FLAG_STYLE_STRIKE);
+                        if (draftMessage.entities != null) {
+                            MediaDataController.addAnimatedEmojiSpans(draftMessage.entities, messSpan, currentMessagePaint == null ? null : currentMessagePaint.getFontMetricsInt());
+                        }
+                    }
+                    SpannableStringBuilder stringBuilder = formatInternal(messageFormatType, applyThumbs(AndroidUtilities.replaceNewLines(messSpan)), messageNameString);
+                    if (!useForceThreeLines && !SharedConfig.useThreeLinesLayout || hasTags()) {
+                        stringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_chats_draft, resourcesProvider), 0, messageNameString.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    messageString = Emoji.replaceEmoji(stringBuilder, Theme.dialogs_messagePaint[paintIndex].getFontMetricsInt(), false);
+                } else if (draftVoice || draftMessage != null) {
                     checkMessage = false;
                     messageNameString = getString(R.string.Draft);
                     if (draftMessage != null && TextUtils.isEmpty(draftMessage.message) && draftMessage.rich_message == null) {
@@ -2216,7 +2256,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     drawPollVotesMention = pollVotesMentionCount > 0;
                 }
 
-                if (message.isOut() && draftMessage == null && showChecks && !(message.messageOwner.action instanceof TLRPC.TL_messageActionHistoryClear)) {
+                if (message.isOut() && draftMessage == null && draftMedia == null && showChecks && !(message.messageOwner.action instanceof TLRPC.TL_messageActionHistoryClear)) {
                     if (message.isSending()) {
                         drawCheck1 = false;
                         drawCheck2 = false;
@@ -2281,6 +2321,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 buttonString = null;
                 draftMessage = null;
                 draftVoice = false;
+                draftMedia = null;
                 thumbsCount = 0;
                 hasVideoThumb = false;
                 drawForwardIcon = false;
@@ -4318,7 +4359,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (messageNameLayout != null && !isForumCell()) {
                 if (currentDialogFolderId != 0) {
                     Theme.dialogs_messageNamePaint.setColor(Theme.dialogs_messageNamePaint.linkColor = Theme.getColor(Theme.key_chats_nameMessageArchived_threeLines, resourcesProvider));
-                } else if (draftMessage != null) {
+                } else if (draftMessage != null || draftMedia != null) {
                     Theme.dialogs_messageNamePaint.setColor(Theme.dialogs_messageNamePaint.linkColor = Theme.getColor(Theme.key_chats_draft, resourcesProvider));
                 } else {
                     Theme.dialogs_messageNamePaint.setColor(Theme.dialogs_messageNamePaint.linkColor = Theme.getColor(Theme.key_chats_nameMessage_threeLines, resourcesProvider));
@@ -5799,9 +5840,57 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return captionMessage;
     }
 
+    /** Media drafts: up to three of the draft's photos and videos, from their files on this device. */
+    private void setDraftMediaThumbs(ArrayList<MediaController.PhotoEntry> entries) {
+        thumbsCount = 0;
+        hasVideoThumb = false;
+        for (int i = 0; i < entries.size() && thumbsCount < 3; i++) {
+            final MediaController.PhotoEntry entry = entries.get(i);
+            final int index = thumbsCount;
+            final boolean video = entry.isVideo && !entry.isLivePhoto();
+            final String path;
+            if (entry.coverPath != null) {
+                path = entry.coverPath;
+            } else if (entry.thumbPath != null) {
+                path = entry.thumbPath;
+            } else if (entry.path != null) {
+                path = (video ? "vthumb://" : "thumb://") + entry.imageId + ":" + entry.path;
+            } else {
+                continue;
+            }
+            thumbsCount++;
+            hasVideoThumb = hasVideoThumb || video;
+            drawPlay[index] = video;
+            drawSpoiler[index] = false;
+            thumbImage[index].setOrientation(video || entry.thumbPath != null || entry.coverPath != null ? 0 : entry.orientation, entry.invert, true);
+            thumbImage[index].setImage(ImageLocation.getForPath(path), "20_20", null, null, null, 0, null, null, 0);
+            thumbImage[index].setRoundRadius(dp(2));
+            needEmoji = false;
+        }
+    }
+
+    private static CharSequence formatDraftMediaLabel(ArrayList<MediaController.PhotoEntry> entries) {
+        int videos = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).isVideo) {
+                videos++;
+            }
+        }
+        if (videos == 0) {
+            return entries.size() == 1 ? getString(R.string.AttachPhoto) : LocaleController.formatPluralString("Photos", entries.size());
+        } else if (videos == entries.size()) {
+            return entries.size() == 1 ? getString(R.string.AttachVideo) : LocaleController.formatPluralString("Videos", entries.size());
+        }
+        return LocaleController.formatPluralString("Media", entries.size());
+    }
+
     public void updateMessageThumbs() {
         if (message == null) {
             return;
+        }
+        for (int i = 0; i < thumbImage.length; i++) {
+            // a media draft's thumbnail may have turned it (see setDraftMediaThumbs)
+            thumbImage[i].setOrientation(0, 0, false);
         }
         String restrictionReason = MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);
         if (message != null && message.messageOwner != null && message.messageOwner.media instanceof TLRPC.TL_messageMediaPaidMedia) {
@@ -6399,6 +6488,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 draftMessage = !draftVoice ? MediaDataController.getInstance(currentAccount).getDraft(currentDialogId, 0) : null;
             }
             int draftHash = draftMessage == null ? 0 : draftMessage.message.hashCode() + (draftMessage.reply_to != null ? (draftMessage.reply_to.reply_to_msg_id << 16) : 0);
+            if (isTopic || isDialogCell) {
+                draftHash = draftHash * 31 + MediaDrafts.getInstance(currentAccount).hash(currentDialogId, isTopic ? getTopicId() : 0);
+            }
             boolean hasCall = chat != null && chat.call_active && chat.call_not_empty;
             boolean translated = MessagesController.getInstance(currentAccount).getTranslateController().isTranslatingDialog(currentDialogId);
             if (lastDrawnSizeHash == sizeHash &&
