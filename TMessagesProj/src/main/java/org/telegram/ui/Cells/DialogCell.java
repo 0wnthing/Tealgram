@@ -6187,7 +6187,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (message != null && message.messageOwner != null) {
                     MediaDataController.addAnimatedEmojiSpans(message.messageOwner.entities, msgBuilder, currentMessagePaint == null ? null : currentMessagePaint.getFontMetricsInt());
                 }
-                CharSequence charSequence = new SpannableStringBuilder(emoji).append(AndroidUtilities.replaceNewLines(msgBuilder));
+                CharSequence charSequence = new SpannableStringBuilder(emoji).append(org.telegram.ui.WordBan.WordBan.hideIn(message, AndroidUtilities.replaceNewLines(msgBuilder)));
                 if (applyThumbs) {
                     charSequence = applyThumbs(charSequence);
                 }
@@ -6304,6 +6304,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (message != null && message.messageOwner != null) {
                 MediaDataController.addAnimatedEmojiSpans(message.messageOwner.entities, mess, currentMessagePaint == null ? null : currentMessagePaint.getFontMetricsInt());
             }
+            // Word Ban: the chat's banned words in the preview of its last message.
+            mess = org.telegram.ui.WordBan.WordBan.hideIn(message, mess);
             if (applyThumbs) {
                 mess = applyThumbs(mess);
             }

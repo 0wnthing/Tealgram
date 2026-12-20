@@ -3944,11 +3944,13 @@ public class MessageObject {
         if (messageOwner == null) {
             return false;
         }
+        // A reply's quote of the message it answers shows that message's banned words: lay this one out again too.
+        boolean replyUpdated = replyMessageObject != null && replyMessageObject != this && replyMessageObject.updateWordBan();
         boolean had = wordBanText != null || wordBanCaption != null;
         if (!had && !org.telegram.ui.WordBan.WordBan.mayMatch(this)) {
-            return false;
+            return replyUpdated;
         }
-        boolean updated = false;
+        boolean updated = replyUpdated;
         if ((type == TYPE_TEXT || type == TYPE_EMOJIS) && messageOwner.action == null && !TextUtils.isEmpty(messageOwner.message)) {
             final boolean wasTranslated = translated || summarized;
             translated = false;
@@ -3958,16 +3960,13 @@ public class MessageObject {
             if (wasTranslated) {
                 updateTranslation(false);
             }
-            updated = had || wordBanText != null;
+            updated = updated || had || wordBanText != null;
         }
         if (caption != null) {
             wordBanCaption = null;
             caption = null;
             generateCaption();
             updated = updated || had || wordBanCaption != null;
-        }
-        if (replyMessageObject != null && replyMessageObject != this) {
-            replyMessageObject.updateWordBan();
         }
         return updated;
     }

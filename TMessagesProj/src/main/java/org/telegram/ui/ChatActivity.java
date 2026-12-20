@@ -25972,6 +25972,9 @@ public class ChatActivity extends BaseFragment implements
             if (!inChat.isEmpty()) {
                 updateWordBanMessages(inChat);
             }
+            if (bannedDialogId == dialog_id) {
+                updatePinnedMessageView(false);
+            }
         } else if (id == NotificationCenter.messageTranslated) {
             final MessageObject messageObject = (MessageObject) args[0];
             final boolean summary = args.length > 1 && (boolean) args[1];
@@ -30475,6 +30478,8 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 if (pinnedText != null) {
+                    // Word Ban: the pinned message's banned words.
+                    pinnedText = org.telegram.ui.WordBan.WordBan.hideIn(pinnedMessageObject, pinnedText);
                     if (pinnedText instanceof Spannable) {
                         MediaDataController.addTextStyleRuns(pinnedMessageObject, (Spannable) pinnedText, TextStyleSpan.FLAG_STYLE_SPOILER | TextStyleSpan.FLAG_STYLE_STRIKE);
                     }

@@ -16904,6 +16904,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     replyTextWidth = dp(4) + (needReplyImage ? dp(33) : 0);
                     if (stringFinalText != null) {
                         SpannableStringBuilder sb = new SpannableStringBuilder(stringFinalText);
+                        if (messageObject.replyMessageObject != null && messageObject.replyMessageObject.getDialogId() == messageObject.getDialogId()) {
+                            // Word Ban: the replied message's banned words, in its quote or preview.
+                            CharSequence hidden = org.telegram.ui.WordBan.WordBan.hideIn(messageObject.replyMessageObject, sb);
+                            sb = hidden instanceof SpannableStringBuilder ? (SpannableStringBuilder) hidden : new SpannableStringBuilder(hidden);
+                        }
                         boolean changed = false;
                         for (TextStyleSpan span : sb.getSpans(0, sb.length(), TextStyleSpan.class)) {
                             if ((span.getTextStyleRun().flags & TextStyleSpan.FLAG_STYLE_MONO) != 0) {

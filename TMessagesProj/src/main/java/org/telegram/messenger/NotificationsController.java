@@ -1890,6 +1890,11 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     public String getShortStringForMessage(MessageObject messageObject, String[] userName, boolean[] preview) {
+        // Word Ban: banned words of the chat are hidden in notifications too.
+        return org.telegram.ui.WordBan.WordBan.hidePlain(messageObject, getShortStringForMessageUnfiltered(messageObject, userName, preview));
+    }
+
+    private String getShortStringForMessageUnfiltered(MessageObject messageObject, String[] userName, boolean[] preview) {
         if (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter) {
             return LocaleController.getString(R.string.NotificationHiddenMessage);
         }
@@ -2593,6 +2598,11 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     private String getStringForMessage(MessageObject messageObject, boolean shortMessage, boolean[] text, boolean[] preview) {
+        // Word Ban: banned words of the chat are hidden in notifications too.
+        return org.telegram.ui.WordBan.WordBan.hidePlain(messageObject, getStringForMessageUnfiltered(messageObject, shortMessage, text, preview));
+    }
+
+    private String getStringForMessageUnfiltered(MessageObject messageObject, boolean shortMessage, boolean[] text, boolean[] preview) {
         if (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter) {
             return LocaleController.getString(R.string.YouHaveNewMessage);
         }

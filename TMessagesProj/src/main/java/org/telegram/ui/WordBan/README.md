@@ -20,8 +20,11 @@ A port of [Word Ban for Telegram iOS](https://github.com/gorkiy9/Telegram-WordBa
   the app, and **Unban "word"** for each banned word in it, with Undo.
 
 Display only: the message is never changed. The menu's Copy, Reply, Forward and a quote use the message's own text.
-Bans are kept per account and per chat in the app's private `word_ban` preferences; they don't sync to other devices.
-The chat list preview, notifications and reply previews still show the word, as on iOS.
+Bans are kept per account and per chat in the app's private `word_ban` preferences; they don't sync to other devices
+(Telegram's servers have nowhere to keep them).
+
+Outside the bubble the words are hidden too: the chat list's preview of the chat, notifications (a censored word
+shows as blocks, ████), the quote or preview of a replied message, and the pinned message bar.
 
 | File | What |
 | --- | --- |
@@ -32,4 +35,6 @@ The chat list preview, notifications and reply previews still show the word, as 
 
 Hooks: `TextSelectionHelper` (the selection menu item), `ChatActivity` (the sheet from the selection, the message menu,
 re-laying out the chat's messages on `NotificationCenter.wordBanUpdated`, quotes from the message's own text),
-`ChatMessageCell.timeString` (the "banned word" label) and its redraw while strips are pressed on.
+`ChatMessageCell.timeString` (the "banned word" label), its redraw while strips are pressed on, and its reply panel;
+`DialogCell` (the preview), `NotificationsController` (`getStringForMessage`, `getShortStringForMessage`) and the
+pinned bar in `ChatActivity`.

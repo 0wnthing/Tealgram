@@ -231,7 +231,11 @@ public final class WordBan {
     }
 
     private static void notifyChanged(int account, long dialogId, String key) {
-        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.wordBanUpdated, dialogId, key));
+        AndroidUtilities.runOnUIThread(() -> {
+            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.wordBanUpdated, dialogId, key);
+            // The chat list's preview of the chat.
+            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateInterfaces, org.telegram.messenger.MessagesController.UPDATE_MASK_MESSAGE_TEXT);
+        });
     }
 
     // ---- Show Word / Hide Word ----
@@ -378,6 +382,8 @@ public final class WordBan {
                     }
                 }
                 replaced.add(0, new int[] {match.start, match.start + replacement.length(), match.start, match.end});
+            } else if (sb.getSpans(match.start, match.end, WordBanSpan.class).length > 0) {
+                continue;
             } else {
                 long start = uptime;
                 Long banned;
@@ -403,6 +409,91 @@ public final class WordBan {
         }
         sb.setSpan(new AppliedMark(), 0, sb.length(), Spannable.SPAN_INCLUSIVE_INCLUSIVE);
         return sb;
+    }
+
+    /**
+     * The bans applied to a text shown outside the bubble (the chat list's preview, a reply's quote, the pinned
+     * message): replaced words swapped, censored ones covered with the strip. The text itself when the message has
+     * none, or after Show Word.
+     */
+    public static CharSequence hideIn(MessageObject messageObject, CharSequence text) {
+        if (text == null || text.length() == 0 || !appliesTo(messageObject)) {
+            return text;
+        }
+        try {
+            List<WordBanRule> chatRules = getRules(messageObject.currentAccount, messageObject.getDialogId());
+            if (chatRules.isEmpty() || isRevealed(messageObject)) {
+                return text;
+            }
+            List<WordBanMatcher.Match> matches = WordBanMatcher.matches(text, chatRules);
+            if (matches.isEmpty()) {
+                return text;
+            }
+            return hide(messageObject, text, matches, new Result(Collections.emptyList(), true));
+        } catch (Exception e) {
+            FileLog.e(e);
+            return text;
+        }
+    }
+
+    /**
+     * The bans applied to plain text (a notification): replaced words swapped, censored ones shown as blocks.
+     * Only the part of {@code text} that is the message's own text is changed when it can be found, so a sender's
+     * or chat's name stays as it is.
+     */
+    public static String hidePlain(MessageObject messageObject, String text) {
+        if (TextUtils.isEmpty(text) || !appliesTo(messageObject)) {
+            return text;
+        }
+        try {
+            List<WordBanRule> chatRules = getRules(messageObject.currentAccount, messageObject.getDialogId());
+            if (chatRules.isEmpty() || isRevealed(messageObject)) {
+                return text;
+            }
+            int from = 0;
+            int to = text.length();
+            String own = messageObject.messageOwner.message;
+            if (!TextUtils.isEmpty(own)) {
+                int index = text.indexOf(own);
+                if (index < 0 && own.length() > 20) {
+                    // A notification may cut the text: look for its beginning.
+                    index = text.indexOf(own.substring(0, 20));
+                    if (index >= 0) {
+                        to = text.length();
+                    }
+                } else if (index >= 0) {
+                    to = index + own.length();
+                }
+                if (index >= 0) {
+                    from = index;
+                }
+            }
+            String part = text.substring(from, to);
+            List<WordBanMatcher.Match> matches = WordBanMatcher.matches(part, chatRules);
+            if (matches.isEmpty()) {
+                return text;
+            }
+            StringBuilder sb = new StringBuilder(part);
+            for (int i = matches.size() - 1; i >= 0; i--) {
+                WordBanMatcher.Match match = matches.get(i);
+                String with;
+                if (match.rule.mode == WordBanRule.MODE_REPLACE) {
+                    with = match.rule.replacement;
+                } else {
+                    int length = Math.max(2, Math.min(10, match.end - match.start));
+                    StringBuilder blocks = new StringBuilder(length);
+                    for (int j = 0; j < length; j++) {
+                        blocks.append('\u2588');
+                    }
+                    with = blocks.toString();
+                }
+                sb.replace(match.start, match.end, with);
+            }
+            return text.substring(0, from) + sb + text.substring(to);
+        } catch (Exception e) {
+            FileLog.e(e);
+            return text;
+        }
     }
 
     /** Whether a ban of the chat could be in the message's text or caption as shown now (before laying it out again). */
