@@ -206,6 +206,8 @@ public class MessageObject {
     public CharSequence messageTextForReply;
     public CharSequence linkDescription;
     public CharSequence caption;
+    /** Word Ban: the banned words in messageText and in caption (null: none), and whether they are hidden. */
+    public org.telegram.ui.WordBan.WordBan.Result wordBanText, wordBanCaption;
     public CharSequence quizExplanation;
     public CharSequence youtubeDescription;
     public MessageObject replyMessageObject;
@@ -3930,6 +3932,42 @@ public class MessageObject {
             measureInlineBotButtons();
             linksHidden = hide;
             updated = updated || hadButtons != hasInlineBotButtons() || getMedia(messageOwner) instanceof TLRPC.TL_messageMediaWebPage;
+        }
+        return updated;
+    }
+
+    /**
+     * Word Ban: lays the text and caption out again after the chat's bans changed or Show Word / Hide Word, from
+     * the message itself (and its translation when it is shown translated).
+     */
+    public boolean updateWordBan() {
+        if (messageOwner == null) {
+            return false;
+        }
+        boolean had = wordBanText != null || wordBanCaption != null;
+        if (!had && !org.telegram.ui.WordBan.WordBan.mayMatch(this)) {
+            return false;
+        }
+        boolean updated = false;
+        if ((type == TYPE_TEXT || type == TYPE_EMOJIS) && messageOwner.action == null && !TextUtils.isEmpty(messageOwner.message)) {
+            final boolean wasTranslated = translated || summarized;
+            translated = false;
+            summarized = false;
+            wordBanText = null;
+            applyNewText(messageOwner.message);
+            if (wasTranslated) {
+                updateTranslation(false);
+            }
+            updated = had || wordBanText != null;
+        }
+        if (caption != null) {
+            wordBanCaption = null;
+            caption = null;
+            generateCaption();
+            updated = updated || had || wordBanCaption != null;
+        }
+        if (replyMessageObject != null && replyMessageObject != this) {
+            replyMessageObject.updateWordBan();
         }
         return updated;
     }
@@ -7974,6 +8012,7 @@ public class MessageObject {
             if (captionLinksHidden) {
                 removeLinks(caption);
             }
+            caption = org.telegram.ui.WordBan.WordBan.apply(this, caption, true);
         }
     }
 
@@ -9031,6 +9070,7 @@ public class MessageObject {
         hasSingleQuote = false;
         hasSingleCode = false;
         messageText = FormattedDateSpan.applyFormatedDateEntities(messageText);
+        messageText = org.telegram.ui.WordBan.WordBan.apply(this, messageText, false);
 
         if (messageText instanceof Spanned) {
             Spanned spanned = (Spanned) messageText;

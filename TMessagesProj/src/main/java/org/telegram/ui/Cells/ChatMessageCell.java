@@ -15669,6 +15669,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
      * before a cell lays it out (RichWidgetBlock#estimateSafeArea).
      */
     public static String timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {
+        final String time = timeStringWithoutWordBan(current, message, edited, editDate);
+        // Word Ban: "banned word 12:00", "banned word, edited 12:00", the way it says "edited".
+        final int banned = TextUtils.isEmpty(time) ? 0 : Math.max(org.telegram.ui.WordBan.WordBan.hiddenCount(current), message != current ? org.telegram.ui.WordBan.WordBan.hiddenCount(message) : 0);
+        if (banned > 0) {
+            return getString(banned > 1 ? R.string.WordBanStatusMany : R.string.WordBanStatus) + (edited ? ", " : " ") + time;
+        }
+        return time;
+    }
+
+    private static String timeStringWithoutWordBan(MessageObject current, MessageObject message, boolean edited, int editDate) {
         if (current.notime || current.isSponsored() || current.isQuickReply() || current.isWelcomeMessage()) {
             return "";
         } else if (current.scheduled && current.messageOwner.date == 0x7FFFFFFE) {
@@ -17574,6 +17584,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     public void drawInternal(Canvas canvas) {
         if (currentMessageObject == null) {
             return;
+        }
+        if (org.telegram.ui.WordBan.WordBan.animatingUntil > android.os.SystemClock.uptimeMillis() && org.telegram.ui.WordBan.WordBan.isHidden(currentMessageObject)) {
+            // Word Ban: strips being pressed on over the words just banned.
+            invalidate();
         }
         if (!wasLayout) {
             onLayout(false, getLeft(), getTop(), getRight(), getBottom());
