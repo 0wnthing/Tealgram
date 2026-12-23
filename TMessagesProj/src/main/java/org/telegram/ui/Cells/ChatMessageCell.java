@@ -16775,7 +16775,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         stringFinalText = Emoji.replaceEmoji(MessageObject.getMedia(messageObject.replyMessageObject).title, textPaint.getFontMetricsInt(), false);
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                     } else if (messageObject.replyMessageObject != null && !TextUtils.isEmpty(messageObject.replyMessageObject.caption)) {
-                        String mess = messageObject.replyMessageObject.caption.toString();
+                        final CharSequence replyCaption = org.telegram.ui.WordBan.WordBan.unfiltered(messageObject.replyMessageObject, true);
+                        String mess = replyCaption.toString();
                         if (mess.length() > 150) {
                             mess = mess.substring(0, 150);
                         }
@@ -16786,13 +16787,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         }
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         if (stringFinalText instanceof Spannable && messageObject.replyMessageObject.messageOwner != null) {
-                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, messageObject.replyMessageObject.caption, (Spannable) stringFinalText);
+                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, replyCaption, (Spannable) stringFinalText);
                             stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         }
                     } else if (messageObject.replyMessageObject != null && messageObject.replyMessageObject.messageText != null && messageObject.replyMessageObject.messageText.length() > 0) {
-                        CharSequence mess = messageObject.replyMessageObject.messageText;
+                        final CharSequence replyMessageText = org.telegram.ui.WordBan.WordBan.unfiltered(messageObject.replyMessageObject, false);
+                        CharSequence mess = replyMessageText;
                         if (mess.length() > 150) {
                             mess = mess.subSequence(0, 150);
+                        } else if (mess != messageObject.replyMessageObject.messageText) {
+                            // A copy: the message is laid out from this text again.
+                            mess = new SpannableStringBuilder(mess);
                         }
                         if (!(mess instanceof SpannableStringBuilder)) {
                             mess = new SpannableStringBuilder(mess);
@@ -16806,7 +16811,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         }
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         if (stringFinalText instanceof Spannable) {
-                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject, (Spannable) stringFinalText);
+                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, replyMessageText, (Spannable) stringFinalText);
                             stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         }
                     }

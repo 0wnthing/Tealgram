@@ -10,6 +10,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextPaint;
@@ -62,6 +63,12 @@ public class WordBanSheet extends BottomSheet {
     private int mode;
     private int duration;
     private boolean similar;
+
+    /** When the keyboard was last asked for (elapsed time). */
+    private long keyboardShownTime;
+    /** The menu is about to open, once the keyboard is closed. */
+    private boolean durationsOpening;
+    private ItemOptions durationsMenu;
 
     private final ScrollView scroll;
     private final WordBanPreviewView preview;
@@ -198,6 +205,7 @@ public class WordBanSheet extends BottomSheet {
         field.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 AndroidUtilities.hideKeyboard(field);
+                field.clearFocus();
                 return true;
             }
             return false;
@@ -247,7 +255,19 @@ public class WordBanSheet extends BottomSheet {
         }
         durationButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(10), getThemedColor(Theme.key_dialogBackgroundGray), Theme.multAlpha(getThemedColor(Theme.key_dialogTextBlack), 0.1f)));
         durationButton.setOnClickListener(v -> showDurations());
-        buttons.addView(durationButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 48, 10, 0, 0, 0));
+        durationButton.setSingleLine(true);
+        durationButton.setEllipsize(TextUtils.TruncateAt.END);
+        // As wide as its longest text, whatever is picked: the buttons stay in place, also under the menu that closes.
+        float durationWidth = 0;
+        for (int d : WordBanRule.DURATIONS) {
+            durationWidth = Math.max(durationWidth, durationButton.getPaint().measureText(durationText(d)));
+        }
+        LinearLayout.LayoutParams durationParams = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 48, 10, 0, 0, 0);
+        durationParams.width = Math.min(
+            (int) Math.ceil(durationWidth) + durationButton.getCompoundPaddingLeft() + durationButton.getCompoundPaddingRight(),
+            AndroidUtilities.dp(180)
+        );
+        buttons.addView(durationButton, durationParams);
 
         scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
@@ -298,6 +318,7 @@ public class WordBanSheet extends BottomSheet {
                 if (this.mode == WordBanRule.MODE_REPLACE && !isDismissed()) {
                     field.requestFocus();
                     AndroidUtilities.showKeyboard(field);
+                    keyboardShownTime = SystemClock.elapsedRealtime();
                 }
             });
         }
@@ -373,19 +394,37 @@ public class WordBanSheet extends BottomSheet {
     }
 
     private void showDurations() {
-        if (isKeyboardVisible()) {
-            // The sheet moves when the menu takes the focus from the keyboard: close it first, then open the menu.
+        if (durationsOpening || durationsMenu != null && durationsMenu.isShown()) {
+            return;
+        }
+        // Just asked for, the keyboard isn't visible yet, but it is on its way.
+        boolean keyboard = isKeyboardVisible() || field.hasFocus() && SystemClock.elapsedRealtime() - keyboardShownTime < 600;
+        if (field.hasFocus()) {
             // Without the focus, the field doesn't open the keyboard again when the menu closes.
             AndroidUtilities.hideKeyboard(field);
             field.clearFocus();
-            AndroidUtilities.runOnUIThread(() -> {
-                if (!isDismissed()) {
-                    showDurationsMenu();
-                }
-            }, 350);
+        }
+        if (keyboard) {
+            // The sheet moves with the keyboard: the menu opens once it is in its place.
+            durationsOpening = true;
+            openDurationsMenuAfterKeyboard(350, 5);
         } else {
             showDurationsMenu();
         }
+    }
+
+    private void openDurationsMenuAfterKeyboard(long delay, int triesLeft) {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (isKeyboardVisible() && triesLeft > 0 && !isDismissed()) {
+                // A slow keyboard.
+                openDurationsMenuAfterKeyboard(100, triesLeft - 1);
+                return;
+            }
+            durationsOpening = false;
+            if (!isDismissed() && mode != MODE_VISIBLE && !field.hasFocus()) {
+                showDurationsMenu();
+            }
+        }, delay);
     }
 
     private void showDurationsMenu() {
@@ -401,6 +440,7 @@ public class WordBanSheet extends BottomSheet {
                 options.putCheck();
             }
         }
+        durationsMenu = options;
         options.setGravity(Gravity.RIGHT).show();
     }
 

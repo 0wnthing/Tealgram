@@ -6147,7 +6147,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         } else if (captionMessage != null && captionMessage.caption != null) {
             MessageObject message = captionMessage;
-            CharSequence mess = message.caption.toString();
+            CharSequence mess = org.telegram.ui.WordBan.WordBan.unfiltered(message, true).toString();
             String emoji;
             if (!needEmoji) {
                 emoji = "";
@@ -6174,7 +6174,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (w > 0 && message.messageTrimmedToHighlightCut) {
                     text = AndroidUtilities.ellipsizeCenterEnd(text, message.highlightedWords.get(0), w, currentMessagePaint, 130);
                 }
-                stringBuilder = new SpannableStringBuilder(emoji).append(text);
+                stringBuilder = new SpannableStringBuilder(emoji).append(org.telegram.ui.WordBan.WordBan.hideIn(message, text));
             } else {
                 if (mess.length() > 150) {
                     mess = mess.subSequence(0, 150);

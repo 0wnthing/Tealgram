@@ -288,6 +288,8 @@ public final class WordBan {
         public final boolean hidden;
         /** The replaced words: {start in the shown text, end in it, start in the text before, end in it}, in text order. */
         final ArrayList<int[]> replaced = new ArrayList<>();
+        /** The text before the bans, when they changed it. */
+        CharSequence original;
 
         Result(List<WordBanRule> rules, boolean hidden) {
             this.rules = rules;
@@ -339,6 +341,7 @@ public final class WordBan {
                         boolean hidden = !isRevealed(messageObject);
                         result = new Result(WordBanMatcher.distinctRules(matches), hidden);
                         if (hidden) {
+                            result.original = text;
                             text = hide(messageObject, text, matches, result);
                         }
                     }
@@ -353,6 +356,31 @@ public final class WordBan {
             messageObject.wordBanText = result;
         }
         return text;
+    }
+
+    /**
+     * Puts the message's text back as it was before the bans, when it is about to be laid out again (another width or
+     * text size): the message's entities are placed by their offsets in it, and the bans are then applied anew.
+     */
+    public static void restore(MessageObject messageObject) {
+        final Result result = messageObject.wordBanText;
+        final CharSequence text = messageObject.messageText;
+        if (result != null && result.original != null && text instanceof Spanned
+            && ((Spanned) text).getSpans(0, text.length(), AppliedMark.class).length > 0) {
+            messageObject.messageText = result.original;
+        }
+    }
+
+    /**
+     * The message's text or caption before the bans, for a preview of it outside the bubble: styles are placed by
+     * their offsets in it, and {@link #hideIn} then applies the bans once, as they are now.
+     */
+    public static CharSequence unfiltered(MessageObject messageObject, boolean caption) {
+        final Result result = caption ? messageObject.wordBanCaption : messageObject.wordBanText;
+        if (result != null && result.original != null) {
+            return result.original;
+        }
+        return caption ? messageObject.caption : messageObject.messageText;
     }
 
     private static CharSequence hide(MessageObject messageObject, CharSequence text, List<WordBanMatcher.Match> matches, Result result) {

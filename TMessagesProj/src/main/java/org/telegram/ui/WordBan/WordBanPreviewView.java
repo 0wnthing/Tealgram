@@ -63,6 +63,8 @@ public class WordBanPreviewView extends FrameLayout {
         replacementView.setTextSize(AndroidUtilities.dp(34));
         replacementView.setGravity(Gravity.CENTER);
         replacementView.setEllipsizeByGradient(true);
+        // Each letter at once, also when typing faster than the letters appear.
+        replacementView.getDrawable().setAllowCancel(true);
         replacementView.setAnimationProperties(0.4f, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
         replacementView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
         addView(replacementView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 16, 10, 16, 0));

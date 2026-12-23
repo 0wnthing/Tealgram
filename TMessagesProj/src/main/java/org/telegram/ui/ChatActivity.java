@@ -16225,7 +16225,7 @@ public class ChatActivity extends BaseFragment implements
                     replyObjectText = Emoji.replaceEmoji(messageObjectToReply.messageOwner.media.game.title, replyObjectTextView.getPaint().getFontMetricsInt(), false);
                     sourceText = messageObjectToReply.messageOwner.media.game.title;
                 } else if (messageObjectToReply.messageText != null || messageObjectToReply.caption != null) {
-                    CharSequence mess = new SpannableStringBuilder(messageObjectToReply.caption != null ? messageObjectToReply.caption : messageObjectToReply.messageText);
+                    CharSequence mess = new SpannableStringBuilder(org.telegram.ui.WordBan.WordBan.unfiltered(messageObjectToReply, messageObjectToReply.caption != null));
                     mess = FormattedDateSpan.restoreFormatedDateEntities(mess);
                     sourceText = mess;
                     if (mess.length() > 150) {
@@ -16254,6 +16254,8 @@ public class ChatActivity extends BaseFragment implements
                     if (replyObjectText instanceof Spannable && sourceText != null) {
                         MediaDataController.addTextStyleRuns(entities, sourceText, (Spannable) replyObjectText);
                     }
+                    // Word Ban: the banned words of the message being replied to, once its styles are in their places.
+                    replyObjectText = org.telegram.ui.WordBan.WordBan.hideIn(messageObjectToReply, replyObjectText);
 
                     replyObjectTextView.setText(AnimatedEmojiSpan.cloneSpans(replyObjectText, -1, replyObjectTextView.getPaint().getFontMetricsInt()));
                 }
@@ -30459,7 +30461,7 @@ public class ChatActivity extends BaseFragment implements
                 } else if (pinnedMessageObject.messageOwner.media instanceof TLRPC.TL_messageMediaGame) {
                     pinnedText = Emoji.replaceEmoji(pinnedMessageObject.messageOwner.media.game.title, messageTextView.getPaint().getFontMetricsInt(), false);
                 } else if (!TextUtils.isEmpty(pinnedMessageObject.caption)) {
-                    String mess = pinnedMessageObject.caption.toString();
+                    String mess = org.telegram.ui.WordBan.WordBan.unfiltered(pinnedMessageObject, true).toString();
                     if (mess.length() > 150) {
                         mess = mess.substring(0, 150);
                     }
@@ -30470,7 +30472,7 @@ public class ChatActivity extends BaseFragment implements
                         pinnedText = pinnedMessageObject.replaceAnimatedEmoji(pinnedText, messageTextView.getPaint().getFontMetricsInt());
                     }
                 } else if (pinnedMessageObject.messageText != null) {
-                    String mess = pinnedMessageObject.messageText.toString();
+                    String mess = org.telegram.ui.WordBan.WordBan.unfiltered(pinnedMessageObject, false).toString();
                     if (mess.length() > 150) {
                         mess = mess.substring(0, 150);
                     }
@@ -30482,11 +30484,11 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 if (pinnedText != null) {
-                    // Word Ban: the pinned message's banned words.
-                    pinnedText = org.telegram.ui.WordBan.WordBan.hideIn(pinnedMessageObject, pinnedText);
                     if (pinnedText instanceof Spannable) {
-                        MediaDataController.addTextStyleRuns(pinnedMessageObject, (Spannable) pinnedText, TextStyleSpan.FLAG_STYLE_SPOILER | TextStyleSpan.FLAG_STYLE_STRIKE);
+                        MediaDataController.addTextStyleRuns(pinnedMessageObject.messageOwner.entities, org.telegram.ui.WordBan.WordBan.unfiltered(pinnedMessageObject, false), (Spannable) pinnedText, TextStyleSpan.FLAG_STYLE_SPOILER | TextStyleSpan.FLAG_STYLE_STRIKE);
                     }
+                    // Word Ban: the pinned message's banned words, once its styles are in their places.
+                    pinnedText = org.telegram.ui.WordBan.WordBan.hideIn(pinnedMessageObject, pinnedText);
                     messageTextView.setText(AnimatedEmojiSpan.cloneSpans(pinnedText));
                 }
                 if (animateToNext != 0) {
@@ -32623,7 +32625,8 @@ public class ChatActivity extends BaseFragment implements
             return messageObject.getVoiceTranscription();
         }
         if (messageObject.caption != null) {
-            return messageObject.caption;
+            // Word Ban: as the message has it, not as it is shown.
+            return org.telegram.ui.WordBan.WordBan.unfiltered(messageObject, true);
         }
         if (group == null) {
             return null;
@@ -32635,7 +32638,7 @@ public class ChatActivity extends BaseFragment implements
                 if (caption != null) {
                     return null;
                 }
-                caption = message.caption;
+                caption = org.telegram.ui.WordBan.WordBan.unfiltered(message, true);
                 if (msgId != null) {
                     msgId[0] = message.getId();
                 }
@@ -35193,9 +35196,10 @@ public class ChatActivity extends BaseFragment implements
         if (!TextUtils.isEmpty(restrictionReason)) {
             str.append(restrictionReason);
         } else if (messageObject.caption != null) {
-            str.append(messageObject.caption);
+            // Word Ban: as the message has it, not as it is shown.
+            str.append(org.telegram.ui.WordBan.WordBan.unfiltered(messageObject, true));
         } else {
-            str.append(messageObject.messageText);
+            str.append(org.telegram.ui.WordBan.WordBan.unfiltered(messageObject, false));
         }
         return str;
     }
@@ -36225,6 +36229,7 @@ public class ChatActivity extends BaseFragment implements
                 org.telegram.ui.WordBan.WordBan.setRevealed(messageObject, hidden);
             }
             updateWordBanMessages(messageObjects);
+            updatePinnedMessageView(false);
             return;
         }
         final ArrayList<org.telegram.ui.WordBan.WordBanRule> rules = new ArrayList<>();
@@ -36255,6 +36260,15 @@ public class ChatActivity extends BaseFragment implements
     /** Lays the messages out again with the chat's bans as they are now, and redraws the ones on screen. */
     private void updateWordBanMessages(java.util.Collection<MessageObject> messageObjects) {
         boolean updated = false;
+        // Replies quoting a message with banned words, before or after the change: their quote is laid out again too.
+        for (int i = 0; i < messages.size(); i++) {
+            final MessageObject messageObject = messages.get(i);
+            final MessageObject reply = messageObject == null ? null : messageObject.replyMessageObject;
+            if (reply != null && (reply.wordBanText != null || reply.wordBanCaption != null || org.telegram.ui.WordBan.WordBan.mayMatch(reply))) {
+                messageObject.forceUpdate = true;
+                updated = true;
+            }
+        }
         for (MessageObject messageObject : messageObjects) {
             if (messageObject != null && messageObject.updateWordBan()) {
                 messageObject.forceUpdate = true;
