@@ -201,6 +201,13 @@ public final class WordBan {
             }
             list.add(rule);
             justBanned.put(account + ":" + dialogId + ":" + key, SystemClock.uptimeMillis());
+            // A new ban hides its word everywhere, also in messages whose earlier words the user chose to show.
+            final String prefix = account + ":" + dialogId + ":";
+            for (Iterator<String> it = revealed.iterator(); it.hasNext(); ) {
+                if (it.next().startsWith(prefix)) {
+                    it.remove();
+                }
+            }
             save(userId);
         }
         notifyChanged(account, dialogId, key);
@@ -349,7 +356,8 @@ public final class WordBan {
     }
 
     private static CharSequence hide(MessageObject messageObject, CharSequence text, List<WordBanMatcher.Match> matches, Result result) {
-        SpannableStringBuilder sb = text instanceof SpannableStringBuilder ? (SpannableStringBuilder) text : new SpannableStringBuilder(text);
+        // A copy: the caller may still use its text for something else.
+        SpannableStringBuilder sb = new SpannableStringBuilder(text);
         long uptime = SystemClock.uptimeMillis();
         TextPaint paint = Theme.chat_msgTextPaint;
         // From the end, so the ranges before stay where they are while later words change length.

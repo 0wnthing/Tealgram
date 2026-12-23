@@ -34,6 +34,7 @@ public class WordBanPreviewView extends FrameLayout {
     private final Theme.ResourcesProvider resourcesProvider;
     private final String word;
     private final TextPaint wordPaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Rect wordBounds = new android.graphics.Rect();
     private final AnimatedTextView replacementView;
 
     private int mode;
@@ -61,6 +62,7 @@ public class WordBanPreviewView extends FrameLayout {
         replacementView.setTypeface(AndroidUtilities.bold());
         replacementView.setTextSize(AndroidUtilities.dp(34));
         replacementView.setGravity(Gravity.CENTER);
+        replacementView.setEllipsizeByGradient(true);
         replacementView.setAnimationProperties(0.4f, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
         replacementView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
         addView(replacementView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 16, 10, 16, 0));
@@ -70,7 +72,18 @@ public class WordBanPreviewView extends FrameLayout {
         boolean wasCensor = this.mode == WordBanRule.MODE_CENSOR;
         this.mode = mode;
         hasReplacement = mode == WordBanRule.MODE_REPLACE && !TextUtils.isEmpty(replacement);
-        CharSequence shown = hasReplacement ? Emoji.replaceEmoji(replacement, replacementView.getPaint().getFontMetricsInt(), false) : "";
+        // A copy (toString): the field's own text keeps changing as the user types, and emoji spans put into it would
+        // break the keyboard's composing.
+        if (hasReplacement) {
+            // A long replacement gets smaller to fit; past the smallest size its end fades out.
+            final int viewWidth = getWidth() > 0 ? getWidth() : AndroidUtilities.displaySize.x;
+            // 16 on the sides, and as much again inside: the view fades its last 16, on the right.
+            final float available = viewWidth - AndroidUtilities.dp(64);
+            final float width = wordPaint.measureText(replacement.toString());
+            final float fit = width > available && width > 0 ? available / width : 1f;
+            replacementView.setTextSize(Math.max(AndroidUtilities.dp(14), AndroidUtilities.dp(34) * fit));
+        }
+        CharSequence shown = hasReplacement ? Emoji.replaceEmoji(replacement.toString(), replacementView.getPaint().getFontMetricsInt(), false) : "";
         replacementView.setText(shown, animated);
 
         float behindTo = hasReplacement ? 1f : 0f;
@@ -169,7 +182,9 @@ public class WordBanPreviewView extends FrameLayout {
                     pressStart = 0;
                 }
             }
-            WordBanSpan.drawStrip(canvas, -width / 2f, baseline + (ascent + descent) / 2f, width, (descent - ascent) * 0.72f, textColor, (int) (255 * stripAlpha), -1.2f, progress);
+            // Over the whole word, tall letters and tails included.
+            wordPaint.getTextBounds(word, 0, word.length(), wordBounds);
+            WordBanSpan.drawStrip(canvas, -width / 2f, baseline + wordBounds.exactCenterY(), width, wordBounds.height() + AndroidUtilities.dp(8), textColor, (int) (255 * stripAlpha), -1.2f, progress);
         }
         canvas.restore();
     }

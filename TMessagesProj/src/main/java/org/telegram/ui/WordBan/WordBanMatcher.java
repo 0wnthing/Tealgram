@@ -221,26 +221,81 @@ public final class WordBanMatcher {
         return count >= atLeast;
     }
 
+    /**
+     * Whether {@code token} is {@code word}, as it is or stretched: the same letters in the same order, each as many
+     * times as in the word or, stretched, at least three times. Twice is not a stretch: "good" isn't "god".
+     */
+    static boolean isStretched(String token, String word) {
+        int i = 0;
+        int j = 0;
+        while (i < token.length() && j < word.length()) {
+            int cp = word.codePointAt(j);
+            if (token.codePointAt(i) != cp) {
+                return false;
+            }
+            int inToken = 0;
+            while (i < token.length() && token.codePointAt(i) == cp) {
+                inToken++;
+                i += Character.charCount(cp);
+            }
+            int inWord = 0;
+            while (j < word.length() && word.codePointAt(j) == cp) {
+                inWord++;
+                j += Character.charCount(cp);
+            }
+            if (inToken != inWord && (inToken < 3 || inToken < inWord)) {
+                return false;
+            }
+        }
+        return i == token.length() && j == word.length();
+    }
+
+    /** Whether {@code token} is a form of {@code word}: it, or it without its last vowel, with a known ending. */
+    private static boolean isForm(String token, String word, String stem) {
+        for (String ending : FORM_ENDINGS) {
+            if (token.length() <= ending.length() || !token.endsWith(ending)) {
+                continue;
+            }
+            String base = token.substring(0, token.length() - ending.length());
+            char first = ending.charAt(0);
+            boolean latinVowel = first == 'e' || first == 'i';
+            // "d" only after "e" ("baked"): "card" isn't a form of "car".
+            if ((!ending.equals("d") || word.endsWith("e")) && isStretched(base, word)) {
+                return true;
+            }
+            // "banned", "stopping": the last letter doubled before the ending.
+            if (latinVowel && !ending.equals("es") && !isVowel(word.codePointBefore(word.length()))
+                && isStretched(base, word + new String(Character.toChars(word.codePointBefore(word.length()))))) {
+                return true;
+            }
+            // Without its last vowel, only before an ending that takes its place: "baking", not "cars" for "care".
+            if (stem != null && (latinVowel || first > 0x7F && first != '\u2019') && isStretched(base, stem)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** What a banned word matches with Similar Words on. */
     static final class SimilarPattern {
         final String key;
         final String collapsed;
-        final List<String> stems;
+        /** The word without its last vowel, "ь" or "й"; null when it has none or is short. */
+        final String stem;
         final int collapsedLength;
 
         SimilarPattern(String word) {
             key = key(word);
             collapsed = collapseRuns(key);
             collapsedLength = codePointLength(collapsed);
-            ArrayList<String> s = new ArrayList<>();
-            s.add(collapsed);
+            String s = null;
             if (collapsedLength >= 4) {
-                int last = collapsed.codePointBefore(collapsed.length());
+                int last = key.codePointBefore(key.length());
                 if (isVowel(last) || last == 'ь' || last == 'й') {
-                    s.add(collapsed.substring(0, collapsed.length() - Character.charCount(last)));
+                    s = key.substring(0, key.length() - Character.charCount(last));
                 }
             }
-            stems = s;
+            stem = s;
         }
 
         /** Whether a word of a message (folded) is the banned word, a form of it, or it stretched, cut short, or both. */
@@ -248,27 +303,29 @@ public final class WordBanMatcher {
             if (key.isEmpty()) {
                 return false;
             }
-            if (token.equals(key)) {
+            // 1. The word, or its letters stretched: "deeeadline", "yooou".
+            if (isStretched(token, key)) {
                 return true;
             }
-            String collapsedToken = collapseRuns(token);
-            // 1. Stretched letters: "deeeadline", "yooou".
-            if (collapsedToken.equals(collapsed)) {
+            // 2. Forms: a known ending ("deadlines", "дедлайнами"), its last letter stretched or not ("deadlinesss").
+            if (isForm(token, key, stem)) {
                 return true;
             }
-            // 2. Forms: a stem with a known ending ("deadlines", "дедлайнами").
-            for (String stem : stems) {
-                if (collapsedToken.length() > stem.length() && collapsedToken.startsWith(stem)) {
-                    String ending = collapsedToken.substring(stem.length());
-                    if (FORM_ENDINGS.contains(ending)) {
-                        return true;
-                    }
+            if (endsInStretch(token, 3)) {
+                int last = token.codePointBefore(token.length());
+                int end = token.length();
+                while (end > 0 && token.codePointBefore(end) == last) {
+                    end -= Character.charCount(last);
+                }
+                if (isForm(token.substring(0, end) + new String(Character.toChars(last)), key, stem)) {
+                    return true;
                 }
             }
+            String collapsedToken = collapseRuns(token);
             // 3. The beginning, at least 2 letters and two thirds of the word, its last letter stretched: "deadliii".
             int minimum = Math.max(2, (int) Math.ceil(collapsedLength * 2.0 / 3.0));
             int tokenLength = codePointLength(collapsedToken);
-            return tokenLength >= minimum && tokenLength < collapsedLength && collapsed.startsWith(collapsedToken) && endsInStretch(token, 2);
+            return tokenLength >= minimum && tokenLength < collapsedLength && collapsed.startsWith(collapsedToken) && endsInStretch(token, 3);
         }
     }
 

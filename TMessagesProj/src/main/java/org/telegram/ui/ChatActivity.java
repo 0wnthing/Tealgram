@@ -3615,6 +3615,10 @@ public class ChatActivity extends BaseFragment implements
         @Override
         protected void onWordBanClick(MessageObject messageObject, CharSequence selected) {
             if (chatActivity != null && messageObject != null) {
+                // As a quote does: the message doesn't stay selected behind the sheet.
+                if (chatActivity.actionBar != null && chatActivity.actionBar.isActionModeShowed()) {
+                    chatActivity.clearSelectionMode();
+                }
                 org.telegram.ui.WordBan.WordBanSheet.show(chatActivity, chatActivity.getCurrentAccount(), messageObject.getDialogId(), selected);
             }
         }

@@ -70,6 +70,21 @@ public class WordBanMatcherTest {
     }
 
     @Test
+    public void similarLeavesOtherWordsAlone() {
+        assertEquals(list(), found("a good card, too", rule("god", true), rule("car", true), rule("tom", true)));
+        assertEquals(list(), found("god bless", rule("good", true)));
+        assertEquals(list(), found("two cars", rule("care", true)));
+    }
+
+    @Test
+    public void similarEnglishForms() {
+        assertEquals(list("gods", "GOOOOD"), found("gods GOOOOD", rule("god", true), rule("good", true)));
+        assertEquals(list("banned", "banning", "bans"), found("banned banning bans band", rule("ban", true)));
+        assertEquals(list("baked", "baking", "bakes"), found("baked baking bakes", rule("bake", true)));
+        assertEquals(list("deadlinesss"), found("deadlinesss", rule("deadline", true)));
+    }
+
+    @Test
     public void similarRussian() {
         WordBanRule r = rule("дедлайн", true);
         assertEquals(list("дедлайнами", "Дедлайны", "дедлааайн"), found("дедлайнами! Дедлайны, дедлааайн", r));

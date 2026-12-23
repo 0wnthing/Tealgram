@@ -1,6 +1,5 @@
 package org.telegram.ui.WordBan;
 
-import android.animation.LayoutTransition;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -64,6 +63,7 @@ public class WordBanSheet extends BottomSheet {
     private int duration;
     private boolean similar;
 
+    private final ScrollView scroll;
     private final WordBanPreviewView preview;
     private final TabsView tabs;
     private final TextView info;
@@ -112,12 +112,11 @@ public class WordBanSheet extends BottomSheet {
         final Context context = getContext();
         fixNavigationBar(getThemedColor(Theme.key_dialogBackground));
         setApplyBottomPadding(false);
+        // The sheet moves with the keyboard and with its own height (setMode) in one motion.
+        smoothKeyboardAnimationEnabled = true;
 
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
-        LayoutTransition transition = new LayoutTransition();
-        transition.setDuration(220);
-        layout.setLayoutTransition(transition);
 
         // Title, with a close button on the left.
         FrameLayout header = new FrameLayout(context);
@@ -249,12 +248,32 @@ public class WordBanSheet extends BottomSheet {
         durationButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(10), getThemedColor(Theme.key_dialogBackgroundGray), Theme.multAlpha(getThemedColor(Theme.key_dialogTextBlack), 0.1f)));
         durationButton.setOnClickListener(v -> showDurations());
         buttons.addView(durationButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 48, 10, 0, 0, 0));
-        layout.addView(buttons, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 16, 20, 16, 16));
 
-        ScrollView scroll = new ScrollView(context);
+        scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(layout, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-        setCustomView(scroll);
+
+        // The buttons stay below the scrolling part, so the keyboard never covers them.
+        LinearLayout root = new LinearLayout(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                // The scrolling part takes its own height, or what the buttons leave of the space above the keyboard.
+                int available = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(heightMeasureSpec);
+                // And below the status bar, however tall the keyboard is.
+                int taken = AndroidUtilities.dp(16) + AndroidUtilities.statusBarHeight;
+                if (buttons.getVisibility() != View.GONE) {
+                    taken += AndroidUtilities.dp(12 + 48);
+                }
+                scroll.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                scroll.getLayoutParams().height = Math.max(0, Math.min(scroll.getMeasuredHeight(), available - taken));
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(0, 0, 0, AndroidUtilities.dp(16));
+        root.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(buttons, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 16, 12, 16, 0));
+        setCustomView(root);
 
         tabs.setSelected(mode, false);
         applyMode(false);
@@ -264,15 +283,36 @@ public class WordBanSheet extends BottomSheet {
         if (this.mode == mode) {
             return;
         }
-        this.mode = mode;
-        applyMode(true);
-        if (mode == WordBanRule.MODE_REPLACE) {
-            field.requestFocus();
-            AndroidUtilities.showKeyboard(field);
-        } else if (field.hasFocus()) {
+        if (this.mode == WordBanRule.MODE_REPLACE) {
+            // Before the field is gone: a view that is gone has no focus, and the keyboard would stay.
             AndroidUtilities.hideKeyboard(field);
             field.clearFocus();
         }
+        this.mode = mode;
+        smoothContainerViewLayout();
+        applyMode(true);
+        if (mode == WordBanRule.MODE_REPLACE) {
+            appear(fieldContainer);
+            // Once the field is laid out: the keyboard may ignore a view that has no size yet.
+            field.post(() -> {
+                if (this.mode == WordBanRule.MODE_REPLACE && !isDismissed()) {
+                    field.requestFocus();
+                    AndroidUtilities.showKeyboard(field);
+                }
+            });
+        }
+    }
+
+    private static void appear(View view) {
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.animate().alpha(1f).setDuration(220).start();
+    }
+
+    /** A swipe down scrolls the sheet's content back to its top first, and only then closes the sheet. */
+    @Override
+    protected boolean canDismissWithSwipe() {
+        return super.canDismissWithSwipe() && (scroll == null || !scroll.canScrollVertically(-1));
     }
 
     private void applyMode(boolean animated) {
@@ -333,7 +373,24 @@ public class WordBanSheet extends BottomSheet {
     }
 
     private void showDurations() {
-        ItemOptions options = ItemOptions.makeOptions(containerView, resourcesProvider, durationButton);
+        if (isKeyboardVisible()) {
+            // The sheet moves when the menu takes the focus from the keyboard: close it first, then open the menu.
+            // Without the focus, the field doesn't open the keyboard again when the menu closes.
+            AndroidUtilities.hideKeyboard(field);
+            field.clearFocus();
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isDismissed()) {
+                    showDurationsMenu();
+                }
+            }, 350);
+        } else {
+            showDurationsMenu();
+        }
+    }
+
+    private void showDurationsMenu() {
+        // In the container, not in the sheet itself: the menu's full-size dim would stretch the sheet to the whole screen.
+        ItemOptions options = ItemOptions.makeOptions(container, resourcesProvider, durationButton);
         for (int d : WordBanRule.DURATIONS) {
             final int value = d;
             options.add(0, durationText(d), () -> {
@@ -368,9 +425,6 @@ public class WordBanSheet extends BottomSheet {
         String replacement = mode == WordBanRule.MODE_REPLACE ? field.getText().toString().trim() : null;
         WordBanRule rule = WordBanRule.create(word, mode, replacement, duration, similar, System.currentTimeMillis() / 1000L);
         WordBan.setRule(account, dialogId, rule);
-        if (field.hasFocus()) {
-            AndroidUtilities.hideKeyboard(field);
-        }
         dismiss();
         BulletinFactory.of(fragment).createUndoBulletin(
             LocaleController.formatString(R.string.WordBanToastBanned, word),
@@ -389,6 +443,7 @@ public class WordBanSheet extends BottomSheet {
     public void dismiss() {
         if (field != null && field.hasFocus()) {
             AndroidUtilities.hideKeyboard(field);
+            field.clearFocus();
         }
         super.dismiss();
     }
@@ -467,6 +522,8 @@ public class WordBanSheet extends BottomSheet {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            // The slide can end a hair past the first or the last tab.
+            float position = Math.max(0f, Math.min(2f, this.position));
             int lower = (int) Math.floor(position);
             int upper = Math.min(2, lower + 1);
             float f = position - lower;
