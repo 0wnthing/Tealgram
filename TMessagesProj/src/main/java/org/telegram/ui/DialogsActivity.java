@@ -8514,13 +8514,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             args.putInt("message_id", message_id);
         }
 
-        // Chat Lock: no preview of a locked chat. The PIN is asked here, before the blur and the menu are set up
-        // (a refused preview would leave them over the list), and the chat then opens normally.
+        // Chat Lock: the PIN is asked here, before the blur and the menu are set up (a refused preview would leave
+        // them over the list). Once it is right, the preview opens as for any chat, so nothing is marked as read.
         final long openedDialogId = args.containsKey("user_id") ? args.getLong("user_id") : -args.getLong("chat_id");
         final long chatLockDialogId = ChatLock.needsUnlock(currentAccount, openedDialogId) ? openedDialogId : ChatLock.needsUnlock(currentAccount, dialogId) ? dialogId : 0;
         if (!isCommunityCell && chatLockDialogId != 0) {
-            final Bundle unlockArgs = args; // args is reassigned later in this method, so a lambda can't capture it
-            ChatLockSheet.unlock(getParentActivity(), currentAccount, chatLockDialogId, false, () -> presentFragment(new ChatActivity(unlockArgs)), null);
+            ChatLockSheet.unlock(getParentActivity(), currentAccount, chatLockDialogId, false, () -> {
+                if (getParentActivity() != null && !isPaused && cell.isAttachedToWindow() && cell.getDialogId() == dialogId && !ChatLock.needsUnlock(currentAccount, chatLockDialogId)) {
+                    showChatPreview(cell);
+                }
+            }, null);
             return true;
         }
 
@@ -12077,6 +12080,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 showSendToBotAlert(getMessagesController().getUser(dialogId), checkBotRightsAndSend, null);
             }
         } else {
+            if (delegate != null && initialDialogsType == DIALOGS_TYPE_FORWARD && ChatLock.needsUnlock(currentAccount, dialogId)) {
+                // Chat Lock: forwarding (or sharing) to a locked chat asks for the PIN first, then carries on with
+                // what was picked. Asked here, before the forward clears the selection and opens the chat.
+                ChatLockSheet.unlock(getParentActivity(), currentAccount, dialogId, false, () -> {
+                    if (getParentActivity() != null && delegate != null && !ChatLock.needsUnlock(currentAccount, dialogId)) {
+                        didSelectResult(dialogId, topicId, false, param, topicsFragment);
+                    }
+                }, null);
+                return;
+            }
             if (delegate != null) {
                 ArrayList<MessagesStorage.TopicKey> dids = new ArrayList<>();
                 dids.add(MessagesStorage.TopicKey.of(dialogId, topicId));
