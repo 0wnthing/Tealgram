@@ -15669,6 +15669,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
      * before a cell lays it out (RichWidgetBlock#estimateSafeArea).
      */
     public static String timeString(MessageObject current, MessageObject message, boolean edited, int editDate) {
+        final String time = timeStringWithoutWordBan(current, message, edited, editDate);
+        // Word Ban: "banned word 12:00", "banned word, edited 12:00", the way it says "edited".
+        final int banned = TextUtils.isEmpty(time) ? 0 : Math.max(org.telegram.ui.WordBan.WordBan.hiddenCount(current), message != current ? org.telegram.ui.WordBan.WordBan.hiddenCount(message) : 0);
+        if (banned > 0) {
+            return getString(banned > 1 ? R.string.WordBanStatusMany : R.string.WordBanStatus) + (edited ? ", " : " ") + time;
+        }
+        return time;
+    }
+
+    private static String timeStringWithoutWordBan(MessageObject current, MessageObject message, boolean edited, int editDate) {
         if (current.notime || current.isSponsored() || current.isQuickReply() || current.isWelcomeMessage()) {
             return "";
         } else if (current.scheduled && current.messageOwner.date == 0x7FFFFFFE) {
@@ -16765,7 +16775,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         stringFinalText = Emoji.replaceEmoji(MessageObject.getMedia(messageObject.replyMessageObject).title, textPaint.getFontMetricsInt(), false);
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                     } else if (messageObject.replyMessageObject != null && !TextUtils.isEmpty(messageObject.replyMessageObject.caption)) {
-                        String mess = messageObject.replyMessageObject.caption.toString();
+                        final CharSequence replyCaption = org.telegram.ui.WordBan.WordBan.unfiltered(messageObject.replyMessageObject, true);
+                        String mess = replyCaption.toString();
                         if (mess.length() > 150) {
                             mess = mess.substring(0, 150);
                         }
@@ -16776,13 +16787,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         }
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         if (stringFinalText instanceof Spannable && messageObject.replyMessageObject.messageOwner != null) {
-                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, messageObject.replyMessageObject.caption, (Spannable) stringFinalText);
+                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, replyCaption, (Spannable) stringFinalText);
                             stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         }
                     } else if (messageObject.replyMessageObject != null && messageObject.replyMessageObject.messageText != null && messageObject.replyMessageObject.messageText.length() > 0) {
-                        CharSequence mess = messageObject.replyMessageObject.messageText;
+                        final CharSequence replyMessageText = org.telegram.ui.WordBan.WordBan.unfiltered(messageObject.replyMessageObject, false);
+                        CharSequence mess = replyMessageText;
                         if (mess.length() > 150) {
                             mess = mess.subSequence(0, 150);
+                        } else if (mess != messageObject.replyMessageObject.messageText) {
+                            // A copy: the message is laid out from this text again.
+                            mess = new SpannableStringBuilder(mess);
                         }
                         if (!(mess instanceof SpannableStringBuilder)) {
                             mess = new SpannableStringBuilder(mess);
@@ -16796,7 +16811,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         }
                         stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         if (stringFinalText instanceof Spannable) {
-                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject, (Spannable) stringFinalText);
+                            MediaDataController.addTextStyleRuns(messageObject.replyMessageObject.messageOwner.entities, replyMessageText, (Spannable) stringFinalText);
                             stringFinalText = TextUtils.ellipsize(stringFinalText, textPaint, maxWidth, TextUtils.TruncateAt.END);
                         }
                     }
@@ -16894,6 +16909,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     replyTextWidth = dp(4) + (needReplyImage ? dp(33) : 0);
                     if (stringFinalText != null) {
                         SpannableStringBuilder sb = new SpannableStringBuilder(stringFinalText);
+                        if (messageObject.replyMessageObject != null && messageObject.replyMessageObject.getDialogId() == messageObject.getDialogId()) {
+                            // Word Ban: the replied message's banned words, in its quote or preview.
+                            CharSequence hidden = org.telegram.ui.WordBan.WordBan.hideIn(messageObject.replyMessageObject, sb);
+                            sb = hidden instanceof SpannableStringBuilder ? (SpannableStringBuilder) hidden : new SpannableStringBuilder(hidden);
+                        }
                         boolean changed = false;
                         for (TextStyleSpan span : sb.getSpans(0, sb.length(), TextStyleSpan.class)) {
                             if ((span.getTextStyleRun().flags & TextStyleSpan.FLAG_STYLE_MONO) != 0) {
@@ -17574,6 +17594,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     public void drawInternal(Canvas canvas) {
         if (currentMessageObject == null) {
             return;
+        }
+        if (org.telegram.ui.WordBan.WordBan.animatingUntil > android.os.SystemClock.uptimeMillis() && org.telegram.ui.WordBan.WordBan.isHidden(currentMessageObject)) {
+            // Word Ban: strips being pressed on over the words just banned.
+            invalidate();
         }
         if (!wasLayout) {
             onLayout(false, getLeft(), getTop(), getRight(), getBottom());

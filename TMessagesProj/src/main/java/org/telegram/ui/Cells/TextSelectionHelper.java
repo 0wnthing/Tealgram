@@ -686,6 +686,15 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
 
     }
 
+    /** Word Ban: "Ban a Word" in the selection menu, for a word selected in an incoming message. */
+    protected boolean canShowWordBan() {
+        return false;
+    }
+
+    protected void onWordBanClick(MessageObject messageObject, CharSequence selected) {
+
+    }
+
     /** The title of the quote action in the selection menu ("Quote"); Customize Screenshot names it "Cut from screenshot". */
     protected CharSequence getQuoteActionTitle() {
         return LocaleController.getString(R.string.Quote);
@@ -1583,6 +1592,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
     }
 
     private static final int TRANSLATE = 3;
+    private static final int WORD_BAN = 6;
     private ActionMode.Callback createActionCallback() {
         final ActionMode.Callback callback = new ActionMode.Callback() {
             @Override
@@ -1593,6 +1603,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 menu.add(Menu.NONE, android.R.id.cut, 3, android.R.string.cut);
                 menu.add(Menu.NONE, android.R.id.paste, 4, android.R.string.paste);
                 menu.add(Menu.NONE, android.R.id.selectAll, 5, android.R.string.selectAll);
+                menu.add(Menu.NONE, WORD_BAN, 6, LocaleController.getString(R.string.WordBanContextMenuBan));
                 return true;
             }
 
@@ -1623,6 +1634,10 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 MenuItem cutItem = menu.findItem(android.R.id.cut);
                 if (cutItem != null) {
                     cutItem.setVisible(canCut());
+                }
+                MenuItem wordBanItem = menu.findItem(WORD_BAN);
+                if (wordBanItem != null) {
+                    wordBanItem.setVisible(canShowWordBan());
                 }
                 MenuItem pasteItem = menu.findItem(android.R.id.paste);
                 if (pasteItem != null) {
@@ -1696,6 +1711,14 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 } else if (itemId == R.id.menu_quote) {
                     quoteText();
                     hideActions();
+                    return true;
+                } else if (itemId == WORD_BAN) {
+                    CharSequence selected = getSelectedText();
+                    MessageObject messageObject = selectedView instanceof ChatMessageCell ? ((ChatMessageCell) selectedView).getMessageObject() : null;
+                    clear(true);
+                    if (selected != null && messageObject != null) {
+                        onWordBanClick(messageObject, selected);
+                    }
                     return true;
                 } else if (itemId == android.R.id.cut) {
                     onCutAction();

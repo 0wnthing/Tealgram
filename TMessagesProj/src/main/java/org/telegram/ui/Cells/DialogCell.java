@@ -6147,7 +6147,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         } else if (captionMessage != null && captionMessage.caption != null) {
             MessageObject message = captionMessage;
-            CharSequence mess = message.caption.toString();
+            CharSequence mess = org.telegram.ui.WordBan.WordBan.unfiltered(message, true).toString();
             String emoji;
             if (!needEmoji) {
                 emoji = "";
@@ -6174,7 +6174,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (w > 0 && message.messageTrimmedToHighlightCut) {
                     text = AndroidUtilities.ellipsizeCenterEnd(text, message.highlightedWords.get(0), w, currentMessagePaint, 130);
                 }
-                stringBuilder = new SpannableStringBuilder(emoji).append(text);
+                stringBuilder = new SpannableStringBuilder(emoji).append(org.telegram.ui.WordBan.WordBan.hideIn(message, text));
             } else {
                 if (mess.length() > 150) {
                     mess = mess.subSequence(0, 150);
@@ -6187,7 +6187,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (message != null && message.messageOwner != null) {
                     MediaDataController.addAnimatedEmojiSpans(message.messageOwner.entities, msgBuilder, currentMessagePaint == null ? null : currentMessagePaint.getFontMetricsInt());
                 }
-                CharSequence charSequence = new SpannableStringBuilder(emoji).append(AndroidUtilities.replaceNewLines(msgBuilder));
+                CharSequence charSequence = new SpannableStringBuilder(emoji).append(org.telegram.ui.WordBan.WordBan.hideIn(message, AndroidUtilities.replaceNewLines(msgBuilder)));
                 if (applyThumbs) {
                     charSequence = applyThumbs(charSequence);
                 }
@@ -6304,6 +6304,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             if (message != null && message.messageOwner != null) {
                 MediaDataController.addAnimatedEmojiSpans(message.messageOwner.entities, mess, currentMessagePaint == null ? null : currentMessagePaint.getFontMetricsInt());
             }
+            // Word Ban: the chat's banned words in the preview of its last message.
+            mess = org.telegram.ui.WordBan.WordBan.hideIn(message, mess);
             if (applyThumbs) {
                 mess = applyThumbs(mess);
             }

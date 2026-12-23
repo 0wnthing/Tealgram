@@ -762,12 +762,17 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                     l += getLeftInset();
                 }
                 if (smoothKeyboardAnimationEnabled && startAnimationRunnable == null && keyboardChanged && !dismissed && (smoothKeyboardByBottom ? containerView.getBottom() != t + containerView.getMeasuredHeight() : containerView.getTop() != t) || smoothContainerViewLayoutUntil > 0 && System.currentTimeMillis() < smoothContainerViewLayoutUntil) {
-                    containerView.setTranslationY(smoothKeyboardByBottom ? containerView.getBottom() - (t + containerView.getMeasuredHeight()) : containerView.getTop() - t);
-                    onContainerViewTranslation();
-                    onSmoothContainerViewLayout(containerView.getTranslationY());
+                    // Cancelling ends the running animation at 0: do it first, and go on from where the sheet is now.
+                    float runningTranslation = 0;
                     if (keyboardContentAnimator != null) {
+                        if (keyboardContentAnimator.isRunning()) {
+                            runningTranslation = containerView.getTranslationY();
+                        }
                         keyboardContentAnimator.cancel();
                     }
+                    containerView.setTranslationY(runningTranslation + (smoothKeyboardByBottom ? containerView.getBottom() - (t + containerView.getMeasuredHeight()) : containerView.getTop() - t));
+                    onContainerViewTranslation();
+                    onSmoothContainerViewLayout(containerView.getTranslationY());
                     keyboardContentAnimator = ValueAnimator.ofFloat(containerView.getTranslationY(), 0);
                     keyboardContentAnimator.addUpdateListener(valueAnimator -> {
                         containerView.setTranslationY((Float) valueAnimator.getAnimatedValue());
