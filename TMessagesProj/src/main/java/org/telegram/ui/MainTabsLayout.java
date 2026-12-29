@@ -66,6 +66,16 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         }
     }
 
+    private int fixedTabWidthPx;
+
+    /** Tabs without labels: every tab is this wide (less when they don't fit), and the bar is as wide as its tabs. */
+    public void setFixedTabWidth(int fixedTabWidthPx) {
+        if (this.fixedTabWidthPx != fixedTabWidthPx) {
+            this.fixedTabWidthPx = fixedTabWidthPx;
+            requestLayout();
+        }
+    }
+
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int width = MeasureSpec.getSize(widthMeasureSpec);
@@ -77,6 +87,39 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         }
 
         final int maxTotalWidthForTabs = width - getPaddingLeft() - getPaddingRight();
+        if (fixedTabWidthPx > 0) {
+            measureTabTexts(PASS_TEXT_SIZES_DP[0]); // the arrays and the count of the visible tabs
+            final int tabWidth = Math.min(fixedTabWidthPx, maxTotalWidthForTabs / Math.max(1, visibleChildCount));
+            for (int a = 0, N = getChildCount(); a < N; a++) {
+                tabsTextWidthWithMargin[a] = tabWidth;
+            }
+        } else {
+            measureTabsByText(maxTotalWidthForTabs);
+        }
+
+        int l = 0;
+        for (int a = 0, N = getChildCount(); a < N; a++) {
+            if (!isViewVisible(getChildAt(a))) {
+                continue;
+            }
+
+            tabsWidth[a] = Math.round(tabsTextWidthWithMargin[a]);
+            tabsLeftPos[a] = l;
+            l += tabsWidth[a];
+        }
+        setMeasuredDimension(l + getPaddingLeft() + getPaddingRight(), height);
+        for (int a = 0, N = getChildCount(); a < N; a++) {
+            final View child = getChildAt(a);
+            child.measure(
+                MeasureSpec.makeMeasureSpec(tabsWidth[a], MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(tabHeight, MeasureSpec.EXACTLY));
+        }
+
+        calculateTotalSizesAfterMeasure();
+    }
+
+    // fills tabsTextWidthWithMargin[]
+    private void measureTabsByText(int maxTotalWidthForTabs) {
         final int minTotalWidthForTabs = Math.min(dp(320), maxTotalWidthForTabs);
 
         int chosenPass = PASS_TEXT_SIZES_DP.length - 1;
@@ -142,26 +185,6 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
                 tabsTextWidthWithMargin[a] += growP * tabsWeight[a];
             }
         }
-
-        int l = 0;
-        for (int a = 0, N = getChildCount(); a < N; a++) {
-            if (!isViewVisible(getChildAt(a))) {
-                continue;
-            }
-
-            tabsWidth[a] = Math.round(tabsTextWidthWithMargin[a]);
-            tabsLeftPos[a] = l;
-            l += tabsWidth[a];
-        }
-        setMeasuredDimension(l + getPaddingLeft() + getPaddingRight(), height);
-        for (int a = 0, N = getChildCount(); a < N; a++) {
-            final View child = getChildAt(a);
-            child.measure(
-                MeasureSpec.makeMeasureSpec(tabsWidth[a], MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(tabHeight, MeasureSpec.EXACTLY));
-        }
-
-        calculateTotalSizesAfterMeasure();
     }
 
     public interface Tab {
