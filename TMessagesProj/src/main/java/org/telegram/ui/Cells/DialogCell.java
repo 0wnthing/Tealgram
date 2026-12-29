@@ -1167,6 +1167,18 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         invalidate();
     }
 
+    /** What a locked chat shows for its message: spoiler dust, always as wide, so it tells nothing of the message. */
+    private static CharSequence chatLockDust() {
+        String text = getString(R.string.ChatLockHiddenPreview);
+        SpannableStringBuilder dust = new SpannableStringBuilder(text).append(' ').append(text);
+        TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
+        run.flags |= TextStyleSpan.FLAG_STYLE_SPOILER;
+        run.start = 0;
+        run.end = dust.length();
+        dust.setSpan(new TextStyleSpan(run), 0, dust.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return dust;
+    }
+
     /** Chat Lock: the chat this row previews (for the archive and community rows, the chat whose message they show). */
     private boolean isChatLockHidden() {
         long did = currentDialogId;
@@ -2315,7 +2327,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 } else if (currentDialogCommunityId != 0) {
                     messageString = formatCommunityDialogNames();
                 } else {
-                    messageString = getString(R.string.ChatLockHiddenPreview);
+                    messageString = chatLockDust();
                 }
                 messageNameString = null;
                 buttonString = null;
