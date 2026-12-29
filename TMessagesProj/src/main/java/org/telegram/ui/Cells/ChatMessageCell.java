@@ -1649,6 +1649,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private int nameLayoutWidth;
     boolean adminLayoutIsAdmin, adminLayoutIsOwner, adminLayoutIsTag;
     private StaticLayout adminLayout;
+    // the admin pill relative to the label's line, and how far the label moves to be centered in it
+    private float adminPillTop, adminPillBottom, adminTextOffsetY;
     private RectF adminLayoutRect = new RectF();
     private ButtonBounce adminLayoutBounce;
     private RectF boostCounterBounds;
@@ -16302,6 +16304,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     adminLayoutIsAdmin = isAdmin || isOwner;
                     adminLayoutIsOwner = isOwner;
                     adminLayoutIsTag = isTag;
+                    measureAdminPill();
                     if (!drawNameAvatar || isCompactMode()) {
                         nameWidth += adminLayout.getLineWidth(0) + (adminLayoutIsAdmin ? dp(12) : 0) + dp(8);
                     } else {
@@ -19892,7 +19895,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
                 if (boostCounterSpan != null && boostCounterBounds != null) {
                     final float bx = ax + lineWidth + dp(11) - dp(boostCounterSpan.isRtl ? 5f : 7.5f) - boostCounterSpan.getWidth();
-                    boostCounterBounds.set(bx, ay, bx + boostCounterSpan.getWidth(), ay + adminLayout.getHeight());
+                    boostCounterBounds.set(bx, ay + adminTextOffsetY, bx + boostCounterSpan.getWidth(), ay + adminTextOffsetY + adminLayout.getHeight());
                     if (boostCounterSpan.margin) {
                         if (boostCounterSpan.isRtl) {
                             boostCounterBounds.right -= dp(8);
@@ -19912,7 +19915,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     boostCounterLayoutSelector.draw(canvas);
                 }
 
-                adminLayoutRect.set(ax - dp(6), ay - dp(1), ax2, ay + dp(15));
+                adminLayoutRect.set(ax - dp(6), ay + adminPillTop, ax2, ay + adminPillBottom);
                 adminLayoutRect.inset(dp(-4), dp(-4));
                 final float scale = adminLayoutBounce == null ? 1.0f : adminLayoutBounce.getScale(.05f);
                 canvas.scale(scale, scale, adminLayoutRect.centerX(), adminLayoutRect.centerY());
@@ -19921,7 +19924,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     Theme.chat_adminPaint.setAlpha((int) (Color.alpha(color) * transitionParams.animateChangeProgress));
                 }
                 if (adminLayoutIsAdmin) {
-                    AndroidUtilities.rectTmp.set(-dp(6), -dp(1), ax2 - ax, dp(15));
+                    AndroidUtilities.rectTmp.set(-dp(6), adminPillTop, ax2 - ax, adminPillBottom);
                     if (boostCounterSpan != null) {
                         if (boostCounterSpan.isRtl) {
                             AndroidUtilities.rectTmp.left += boostCounterSpan.getWidth();
@@ -19931,9 +19934,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     }
                     final int wasAlpha = Theme.chat_adminPaint.getAlpha();
                     Theme.chat_adminPaint.setAlpha((int) (wasAlpha * 0.12f));
-                    canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8), dp(8), Theme.chat_adminPaint);
+                    final float pillRadius = AndroidUtilities.rectTmp.height() / 2f;
+                    canvas.drawRoundRect(AndroidUtilities.rectTmp, pillRadius, pillRadius, Theme.chat_adminPaint);
                     Theme.chat_adminPaint.setAlpha(wasAlpha);
                 }
+                canvas.translate(0, adminTextOffsetY);
                 adminLayout.draw(canvas);
                 canvas.restore();
             }
@@ -24746,6 +24751,28 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         } else {
             return currentMessageObject == null || currentMessageObject.messageOwner == null ? 0 : currentMessageObject.messageOwner.paid_message_stars;
         }
+    }
+
+    /**
+     * The label is drawn with the system font, and its line can be taller than Roboto's (MiSans, for one),
+     * which pushed the text to the bottom of a pill of fixed size. Center the capital letters instead,
+     * and let the pill follow the message text size.
+     */
+    private void measureAdminPill() {
+        adminPillTop = -dp(1);
+        adminPillBottom = dp(15);
+        adminTextOffsetY = 0;
+        if (!adminLayoutIsAdmin || adminLayout == null) {
+            return;
+        }
+        Theme.chat_adminPaint.getTextBounds("H", 0, 1, AndroidUtilities.rectTmp2);
+        final float capHeight = AndroidUtilities.rectTmp2.height();
+        final float height = Math.max(dp(16), capHeight + dp(6.66f));
+        // the name's own letters go down by about 0.57 of its text size, 14dp by default
+        final float center = dp(7) + Math.max(0, Theme.chat_namePaint.getTextSize() - dp(14)) * 0.57f;
+        adminPillTop = center - height / 2f;
+        adminPillBottom = center + height / 2f;
+        adminTextOffsetY = center - (adminLayout.getLineBaseline(0) - capHeight / 2f);
     }
 
     private int getNameHeight() {
