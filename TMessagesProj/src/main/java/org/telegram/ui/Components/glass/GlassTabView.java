@@ -103,6 +103,22 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         counter.setTextSize(dp(10));
     }
 
+    /** The main tab bar's tabs: no label under the icon, which is larger and centered instead (see setCompact). */
+    private static final int COMPACT_ICON_SIZE_DP = 30;
+    private static final int COMPACT_AVATAR_SIZE_DP = 28;
+
+    private boolean compact;
+    private int iconSizeDp = 24;
+
+    /** Called before the first icon is set: the animation is rendered at the icon's size. */
+    private void setCompact() {
+        compact = true;
+        iconSizeDp = COMPACT_ICON_SIZE_DP;
+        textView.setVisibility(GONE);
+        // the label is what TalkBack read
+        setContentDescription(textView.getText());
+    }
+
     private boolean hasVisualWidth;
     private float visualWidth;
     public void setVisualWidth(float width) {
@@ -176,10 +192,17 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             canvas.save();
 
             final float gap = dpf2(1.33f);
-            final float cx = viewWidth / 2f + dpf2(11);
-            final float cy = dpf2(10);
             final float height = dpf2(16);
             final float width = Math.max(height, counter.getCurrentWidth() + dp(8));
+            final float cx, cy;
+            if (compact) {
+                // on the larger icon's corner; a long counter moves left to stay inside the narrower tab (the layer clips it)
+                cx = Math.min(viewWidth / 2f + dpf2(13), Math.max(viewWidth / 2f, viewWidth - width / 2f - gap));
+                cy = getHeight() / 2f - dpf2(9);
+            } else {
+                cx = viewWidth / 2f + dpf2(11);
+                cy = dpf2(10);
+            }
             final float rOuter = dpf2(9.333f);
             final float rInner = dpf2(8f);
             tmpRectF.set(
@@ -354,7 +377,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             boolean update = lastIsSelected != isSelected;
             if (lastIconAnimationRaw != animationToSet) {
                 lastIconAnimationRaw = animationToSet;
-                imageView.setAnimation(animationToSet, 24, 24);
+                imageView.setAnimation(animationToSet, iconSizeDp, iconSizeDp);
                 update = true;
             }
 
@@ -392,7 +415,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             if (lastIconAnimationRaw != animationToSet) {
                 lastIconAnimationRaw = animationToSet;
 
-                imageView.setAnimation(animationToSet, 24, 24);
+                imageView.setAnimation(animationToSet, iconSizeDp, iconSizeDp);
                 imageView.getAnimatedDrawable().setPlayInDirectionOfCustomEndFrame(false);
                 if (animated) {
                     imageView.getAnimatedDrawable().setCurrentFrame(0);
@@ -405,7 +428,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         }
 
         if (imageView.getAnimatedDrawable() == null) {
-            imageView.setAnimation(tabAnimation.iconToFilled, 24, 24);
+            imageView.setAnimation(tabAnimation.iconToFilled, iconSizeDp, iconSizeDp);
         }
 
         final RLottieDrawable drawable = imageView.getAnimatedDrawable();
@@ -441,7 +464,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         final int res = selected ? tabAnimation.iconToFilled : tabAnimation.iconToOutline;
         // a new drawable: no frame of an animation that ran on the old one can land after this
         imageView.clearAnimationDrawable();
-        imageView.setAnimation(res, 24, 24);
+        imageView.setAnimation(res, iconSizeDp, iconSizeDp);
         imageView.stopAnimation();
         final RLottieDrawable drawable = imageView.getAnimatedDrawable();
         if (drawable != null) {
@@ -469,12 +492,21 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     }
 
     public static GlassTabView createMainTab(Context context, Theme.ResourcesProvider resourcesProvider, TabAnimation tabAnimation, @StringRes int stringRes) {
+        return createMainTab(context, resourcesProvider, tabAnimation, stringRes, false);
+    }
+
+    public static GlassTabView createMainTab(Context context, Theme.ResourcesProvider resourcesProvider, TabAnimation tabAnimation, @StringRes int stringRes, boolean compact) {
         GlassTabView tab = new GlassTabView(context);
         tab.resourcesProvider = resourcesProvider;
         tab.tabAnimation = tabAnimation;
         tab.textView.setText(LocaleController.getString(stringRes));
+        if (compact) {
+            tab.setCompact();
+        }
         tab.checkPlayAnimation(false);
-        tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        tab.imageView.setLayoutParams(compact ?
+            LayoutHelper.createFrame(COMPACT_ICON_SIZE_DP, COMPACT_ICON_SIZE_DP, Gravity.CENTER) :
+            LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
@@ -482,9 +514,12 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         return tab;
     }
 
-    public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes) {
+    public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes, boolean compact) {
         GlassTabView tab = new GlassTabView(context);
         tab.textView.setText(LocaleController.getString(stringRes));
+        if (compact) {
+            tab.setCompact();
+        }
         tab.imageView.setVisibility(GONE);
 
         TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(UserConfig.getInstance(currentAccount).getClientUserId());
@@ -492,10 +527,12 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
         BackupImageView backupImageView = new BackupImageView(context);
         backupImageView.setForUserOrChat(user, avatarDrawable);
-        backupImageView.setRoundRadius(dp(11));
+        backupImageView.setRoundRadius(dp(compact ? COMPACT_AVATAR_SIZE_DP / 2f : 11));
         tab.backupImageView = backupImageView;
 
-        tab.addView(backupImageView, LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));
+        tab.addView(backupImageView, compact ?
+            LayoutHelper.createFrame(COMPACT_AVATAR_SIZE_DP, COMPACT_AVATAR_SIZE_DP, Gravity.CENTER) :
+            LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
