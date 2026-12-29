@@ -12239,7 +12239,7 @@
     <string name="ChatLockChangePassword">Change Password</string>
     <string name="ChatLockFingerprint">Unlock with Fingerprint</string>
     <string name="ChatLockHidePreviews">Hide Message Previews</string>
-    <string name="ChatLockHidePreviewsInfo">Show \"Locked chat\" instead of messages.</string>
+    <string name="ChatLockHidePreviewsInfo">Hide what locked chats say in the chat list, notifications and widgets.</string>
     <string name="ChatLockAutoLockInfo">Lock a chat again this long after you leave it.</string>
     <string name="ChatLockImmediately">Immediately</string>
     <string name="ChatLockDefault">Default</string>

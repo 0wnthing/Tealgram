@@ -17,7 +17,7 @@ Lock single chats behind their own PIN (or password), separate from Telegram's p
   dialog or a picker over the chat is not leaving. A chat that locked while Telegram was away is covered when Telegram
   comes back, and a chat that locked under another screen asks before Back shows it. Restarting Telegram locks
   everything.
-- **Outside the chat**: with Hide Message Previews on, locked chats show "Locked chat" in the chat list, notifications
+- **Outside the chat**: with Hide Message Previews on, locked chats show spoiler dust in the chat list and "Locked chat" in notifications
   and widgets; search leaves them out. Replies from notifications, a watch or the car are refused for locked chats,
   whatever the preview setting. Swipe to Unread skips locked chats.
 - **Screenshots** stay allowed; on Android 13+ a locked chat's content is kept out of the recent apps preview.
